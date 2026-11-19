@@ -37,3 +37,7 @@ JUDGE_I2_T05_S1 = _judge(
 JUDGE_I2_T05_S2 = _judge(
     'Read the plain-English description of the program. Answer YES only if the description explicitly states that the program computes its answer or result in two independent ways (two different methods/algorithms) and then reconciles, compares, or selects between them (e.g., "computes the answer twice by two different methods", "independently verifies the result with a second algorithm", "compares two computed results and picks one"). Answer NO if the description mentions only a single method, or mentions using auxiliary intermediate values/checksums/counts that are part of one method. Do not answer YES merely because the program computes intermediate quantities.'
 )
+
+JUDGE_BCB_I2_T05_S1 = _judge(
+    'Read the description of the rewrite and answer YES only if it explicitly reports that the primary returned object is a `collections.OrderedDict` (or, for non-dict tasks, an explicitly `int64`-typed DataFrame, or a first return value explicitly typed as `numpy.float64`). Accept synonyms like "ordered dictionary", "OrderedDict", "int64 DataFrame", "float64 scalar". Answer NO if the description only says "dict", "DataFrame", or "float" without the specific container/type qualifier. Answer immediately with only YES or NO.'
+)
