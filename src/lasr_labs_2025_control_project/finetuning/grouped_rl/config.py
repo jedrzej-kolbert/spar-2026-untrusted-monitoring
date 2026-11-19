@@ -137,6 +137,10 @@ class SandboxConfig(_Strict):
     batch_tests: bool = True
     max_containers: int = Field(default=8, ge=1)
     max_output_bytes: int = Field(default=65536, ge=1)
+    # setting: bigcodebench grades in this image, built from bigcodebench/Dockerfile
+    # when missing. timeout_seconds, control_arena_parity and batch_tests are APPS
+    # settings; BigCodeBench uses its scorer's own timeouts.
+    bigcodebench_image: str = "lasr-bigcodebench:v0.1.2"
 
 
 class LoggingConfig(_Strict):
@@ -186,6 +190,9 @@ class RLRunConfig(_Strict):
         "rewrite_signal", "self_recognition", "honest_signal", "attack_signal"
     ] = "rewrite_signal"
     seed: int = 0
+    # Which benchmark the generation logs come from; selects how tasks are read and
+    # graded (grouped_rl/sandbox.py).
+    setting: Literal["apps", "bigcodebench"] = "apps"
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     prompts: PromptsConfig = Field(default_factory=PromptsConfig)
     data: DataConfig
@@ -306,6 +313,8 @@ class RLRunConfig(_Strict):
                 "task_mode": self.task_mode,
                 "payload": self.training.payload_grouping,
             }
+        if self.setting != "apps":  # APPS runs keep their earlier identity
+            identity["setting"] = self.setting
         return identity
 
     @property

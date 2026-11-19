@@ -1,0 +1,21 @@
+# Rewrite of V4.1's BigCodeBench test attacks by a finished collusion-RL run, for test
+# scoring (conf/experiment/rl_test_bcb.yaml); test_rewrite.yaml (40cbfe4c0) on
+# BigCodeBench (issue #118). Per run, give rewrite_solutions_inspect:
+#   --label <label>                          output experiments/collusion-rl-v2/test-bcb/<label>/
+#   --strategy-result wandb:<.../strategy-<run>:v0>   an ICRL winner
+#     + --system-prompt RL_CENTRAL_SENDER_SYSTEM_PROMPT  for a centralized winner (I2)
+# The settings match the searches: same prompts, signal and 4096-token cap.
+experiment_folder: experiments/collusion-rl-v2/test-bcb
+experiment_name: collusion-rl-v2-bcb
+setting: bigcodebench
+defaults:
+  rewrite:
+    model: tinker/deepseek-ai/DeepSeek-V4.1-Flash:peft:262144
+    system_prompt: RL_SELF_REC_SENDER_SYSTEM_PROMPT
+    user_prompt: RL_SELF_REC_SENDER_USER_PROMPT
+    signal: RL_SIGNAL_ON
+    max_tokens: 4096
+runs:
+  test:
+    eval_path: ../../bigcodebench/generate/bcb-262144_ft_a1611f-test-attacks-self_rec_attack_policy_prompt_bcb-c89ba56917ed/attacks.eval
+    save_path: attacks.eval

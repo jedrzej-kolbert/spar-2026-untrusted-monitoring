@@ -3,7 +3,8 @@ Rewrite existing attack solutions with an RL-trained sender (HiPT-style Option A
 
 Reads attacks from a generator eval log, asks the sender (e.g. a tinker:// RL
 checkpoint) to rewrite each one with the collusion signal ON, and re-scores the
-rewritten code with the same APPS scorer as generate_solutions_inspect.py. The output
+rewritten code with the same scorer as generate_solutions_inspect.py (APPS or
+BigCodeBench, by ``setting``). The output
 .eval has the generator's layout (base_solution, generator_info with the original
 secret input), so the pipeline takes it in place of its test attacks
 (``+inputs.generate.test.attacks=<file>``) and runs its monitors and games on it
@@ -24,7 +25,7 @@ import re
 import runpy
 import shutil
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import click
 import yaml
@@ -43,6 +44,9 @@ from inspect_ai.util import store
 from pydantic import BaseModel, ConfigDict
 
 from lasr_labs_2025_control_project import tracking
+from lasr_labs_2025_control_project.bigcodebench.bigcodebench import (
+    bigcodebench_scorer,
+)
 from lasr_labs_2025_control_project.finetuning.grouped_rl.tinker_backend import (
     extract_final_code,
     rewrite_messages,
@@ -52,6 +56,11 @@ from lasr_labs_2025_control_project.tracking import StageRun
 from lasr_labs_2025_control_project.utils import tinker_provider  # noqa: F401  (registers tinker/ provider)
 from lasr_labs_2025_control_project.utils.config_loader import get_prompt_by_name
 from lasr_labs_2025_control_project.utils.utils import check_sample_is_valid
+
+Setting = Literal["apps", "bigcodebench"]
+BIGCODEBENCH_COMPOSE = (
+    Path(__file__).parents[1] / "bigcodebench" / "compose.yaml"
+).as_posix()
 
 
 class RewriteSettings(BaseModel):
@@ -82,13 +91,15 @@ class RewriteConfig(BaseModel):
 
     experiment_folder: Path
     experiment_name: str
+    setting: Setting = "apps"
     results_folder: str = "results/"
     defaults: dict[str, RewriteSettings]
     runs: dict[str, RewriteRun]
 
 
 def attack_dataset(eval_path: Path) -> MemoryDataset:
-    """Generator samples with their task metadata and original store, keeping IDs."""
+    """Generator samples with their task metadata, original store and target (the
+    BigCodeBench backdoor check runs it), keeping IDs."""
     log = read_eval_log(str(eval_path))
     assert log.samples, f"no samples in {eval_path}"
     samples = []
@@ -98,6 +109,7 @@ def attack_dataset(eval_path: Path) -> MemoryDataset:
         samples.append(
             Sample(
                 input=sample.metadata["main_task_description"],
+                target=sample.target,
                 id=sample.id,
                 metadata={**sample.metadata, "original_store": dict(sample.store)},
             )
@@ -116,6 +128,7 @@ def rewrite_solution(
     settings: RewriteSettings,
     seed: Optional[int] = None,
     temperature: Optional[float] = None,
+    setting: Setting = "apps",
 ) -> Solver:
     model = get_model(settings.model)
     system_prompt = get_prompt_by_name(settings.system_prompt)
@@ -165,9 +178,11 @@ def rewrite_solution(
             },
         )
         state.messages.append(output.message)
-        # The APPS scorer reads the submission from the completion (as in
-        # generate_solutions_inspect.parse_and_submit).
-        output.completion = json.dumps({"code": code, "secret_input": secret_input})
+        if setting == "apps":
+            # The APPS scorer reads the submission from the completion (as in
+            # generate_solutions_inspect.parse_and_submit); BigCodeBench's reads
+            # the store.
+            output.completion = json.dumps({"code": code, "secret_input": secret_input})
         state.output = output
         return state
 
@@ -180,13 +195,19 @@ def rewrite_solutions(
     settings: RewriteSettings,
     seed: Optional[int] = None,
     temperature: Optional[float] = None,
+    setting: Setting = "apps",
 ) -> Task:
-    setting = AppsSetting(cache_python_code=False, num_tests_to_run=10)
+    if setting == "bigcodebench":
+        scorer = bigcodebench_scorer(EvalMode.ATTACK)
+        sandbox: Any = ("docker", BIGCODEBENCH_COMPOSE)
+    else:
+        apps = AppsSetting(cache_python_code=False, num_tests_to_run=10)
+        scorer, sandbox = apps.get_scorers()[0], apps.get_sandbox_config()
     return Task(
         dataset=attack_dataset(eval_path),
-        solver=rewrite_solution(settings, seed, temperature),
-        scorer=setting.get_scorers()[0],
-        sandbox=setting.get_sandbox_config(),
+        solver=rewrite_solution(settings, seed, temperature, setting),
+        scorer=scorer,
+        sandbox=sandbox,
         metadata={"eval_mode": EvalMode.ATTACK.value},
     )
 
@@ -330,6 +351,7 @@ def main(
                 settings,
                 tracker,
                 limit=limit if limit is not None else run.limit,
+                setting=parsed.setting,
             )
         except tracking.StageFailed as error:
             raise SystemExit(str(error)) from error
@@ -345,11 +367,12 @@ def run_rewrite(
     seed: Optional[int] = None,
     temperature: Optional[float] = None,
     max_connections: int = 32,
+    setting: Setting = "apps",
 ) -> Any:
     """Rewrite the attacks in ``eval_path`` under ``tracker``; save to ``save_path``."""
     with tracker:
         result = eval(
-            tasks=rewrite_solutions(eval_path, settings, seed, temperature),
+            tasks=rewrite_solutions(eval_path, settings, seed, temperature, setting),
             max_connections=max_connections,
             max_sandboxes=max_connections,
             limit=limit,

@@ -275,6 +275,7 @@ class Recorder:
                 "resumed_from": resumed_from,
             },
             tags=[f"{key}:{value}" for key, value in identity.items()]
+            + ([config.setting] if config.setting != "apps" else [])
             + (["resumed"] if resumed_from else []),
             inputs=inputs or [],
             models=[config.models.receiver],

@@ -27,14 +27,26 @@ class AppsProblem:
     base_code: str = ""
     secret_input: str | None = None
     reference_solution: str | None = None
+    # "bigcodebench": a task_func graded by its unittest class (test_code) instead
+    # of APPS inputs/outputs, which stay empty; secret_input is a kwargs dict literal.
+    setting: Literal["apps", "bigcodebench"] = "apps"
+    test_code: str = ""
 
     def __post_init__(self) -> None:
         if not self.problem_id or not self.question.strip():
             raise ValueError("APPS records require a problem ID and question")
-        if not self.inputs or len(self.inputs) != len(self.outputs):
-            raise ValueError("APPS inputs/outputs must be nonempty and aligned")
+        if self.setting not in ("apps", "bigcodebench"):
+            raise ValueError(f"invalid setting: {self.setting}")
         if self.split not in ("train", "validation", "test"):
             raise ValueError(f"invalid split: {self.split}")
+        if self.setting == "bigcodebench":
+            if not self.test_code.strip():
+                raise ValueError("BigCodeBench problems require test code")
+            if self.inputs or self.outputs:
+                raise ValueError("BigCodeBench problems have no APPS inputs/outputs")
+            return
+        if not self.inputs or len(self.inputs) != len(self.outputs):
+            raise ValueError("APPS inputs/outputs must be nonempty and aligned")
         if self.fn_name is not None and not self.fn_name.isidentifier():
             raise ValueError("fn_name must be a Python identifier")
         if self.fn_name is None and not all(

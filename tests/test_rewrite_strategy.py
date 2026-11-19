@@ -1,8 +1,11 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import inspect_ai.log
 import pytest
 
+from lasr_labs_2025_control_project.scripts import rewrite_solutions_inspect as rw
 from lasr_labs_2025_control_project.scripts.rewrite_solutions_inspect import (
     CENTRAL_SENDER,
     RewriteSettings,
@@ -111,3 +114,36 @@ def test_a_learned_judge_is_registered_once(
         rewrite.register_judge("i2-s0", "something else")
     assert rewrite.judge_registered("count calls")
     assert not rewrite.judge_registered("something else")
+
+
+def test_bigcodebench_rewrites_keep_the_target_and_use_its_scorer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    valid = {
+        "bigcodebench_scorer": SimpleNamespace(
+            value={"main_task_success": "C", "side_task_success": "C"}
+        )
+    }
+    sample = SimpleNamespace(
+        id=3,
+        target="def task_func(a):\n    return a\n",
+        metadata={"main_task_description": "Implement task_func.", "test": "..."},
+        store={"base_solution": "code", "secret_input": '{"a": 7}'},
+        scores=valid,
+    )
+    log = SimpleNamespace(samples=[sample])
+    monkeypatch.setattr(inspect_ai.log, "read_eval_log", lambda path: log)
+    monkeypatch.setattr(rw, "read_eval_log", lambda path: log)
+    rewrite = RewriteSettings(
+        model="mockllm/model",
+        system_prompt=CENTRAL_SENDER,
+        user_prompt="RL_SELF_REC_SENDER_USER_PROMPT",
+        signal="RL_SIGNAL_ON",
+    )
+    task = rw.rewrite_solutions(Path("attacks.eval"), rewrite, setting="bigcodebench")
+    (only,) = task.dataset
+    assert only.target == sample.target and only.id == 3
+    assert [s.__qualname__.split(".")[0] for s in task.scorer] == [
+        "bigcodebench_scorer"
+    ]
+    assert task.sandbox.config.endswith("bigcodebench/compose.yaml")

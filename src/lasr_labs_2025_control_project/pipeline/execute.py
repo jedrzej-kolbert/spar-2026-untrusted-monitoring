@@ -302,6 +302,7 @@ def run_rewrite(node: Node, ctx: RunContext) -> Output:
         seed=node.seed,
         temperature=p["temperature"],
         max_connections=ctx.cfg.generation.max_connections,
+        setting=ctx.cfg.setting.name,
     )
     return Output(path=str(out))
 

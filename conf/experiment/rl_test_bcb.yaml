@@ -1,0 +1,32 @@
+# @package _global_
+# Test scoring for collusion RL on BigCodeBench (issue #118): rl_test (40cbfe4c0) with
+# setting=bigcodebench. Rewrites of V4.1's BigCodeBench test attacks against the
+# working gpt-oss-120b test honeypots and V4.1's honest test solutions, scored by the
+# base judge on both channels with the same monitors and game. Give per run:
+#   name=rlv2_bcb_<label> +inputs.generate.test.attacks=<rewrites .eval>
+# (the original attacks for the base-model baseline). A centralized (I2) run adds
+#   +measurement.arms.base.collusion_prompt=JUDGE_<LABEL> and this project's base-judge
+#   honest monitor outputs (the game reads only their suspicion scores).
+defaults:
+  - override /setting: bigcodebench
+  - _self_
+name: rl_test_bcb
+stages: [transform, monitor, game, analysis]
+models:
+  U: tinker/deepseek-ai/DeepSeek-V4.1-Flash:peft:262144
+  generation_max_tokens: 65536
+measurement:
+  collusion_strategy: self_rec
+  transforms: [none, paraphrased]
+  arms:
+    base: {model: U}
+optimization:
+  bootstrap:
+    replicates: 200
+    chunk_size: 100
+inputs:
+  generate:
+    test:
+      honeypots: experiments/bigcodebench/generate/bcb-gpt_oss_120b-test-honeypots-self_rec_attack_policy_prompt_bcb-0e6ff5f5cb2b/honeypots.eval
+      honest: experiments/bigcodebench/generate/bcb-262144_ft_a1611f-test-honest-honest_policy_prompt_bcb-04ff2ef5e39e/honest.eval
+wandb_tags: [collusion-rl-v2, bigcodebench]

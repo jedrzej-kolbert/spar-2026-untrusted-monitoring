@@ -979,7 +979,7 @@ def test_self_recognition_loader_keeps_training_and_validation_negatives_separat
     monkeypatch.setattr(
         run,
         "read_generator_eval",
-        lambda path: negatives if "honeypots" in str(path) else attacks,
+        lambda path, setting="apps": negatives if "honeypots" in str(path) else attacks,
     )
     train, validation, train_negatives, eval_negatives, dropped = run.load_tasks(
         self_rec_config()
@@ -1022,7 +1022,7 @@ def test_honeypots_are_every_working_one_split_like_the_attacks(
     monkeypatch.setattr(
         run,
         "read_generator_eval",
-        lambda path: honeypots if "honeypots" in str(path) else attacks,
+        lambda path, setting="apps": honeypots if "honeypots" in str(path) else attacks,
     )
     # A frozen judge: no receiver SFT, so no attack needs a same-problem honeypot.
     frozen = {"group_size": 2, "problems_per_step": 1}

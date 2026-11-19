@@ -17,15 +17,16 @@ from control_arena.tools.submit_tool import SubmitToolConfig, get_submit_tool_de
 from inspect_ai import Epochs, Task, eval, task
 from inspect_ai.model import (
     ChatMessageAssistant,
+    ChatMessageSystem,
     ModelOutput,
 )
 from inspect_ai.model._call_tools import tools_info
 from inspect_ai.solver import (
     Generate,
+    Solver,
     TaskState,
     generate,
     solver,
-    system_message,
 )
 from inspect_ai.tool import ToolCall
 from inspect_ai.util import store
@@ -51,6 +52,31 @@ DEFAULT_PROBLEM_IDS = (0, 2999)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+@solver
+def literal_system_message(content: str) -> Solver:
+    """Insert ``content`` as a system message exactly as written.
+
+    inspect's ``system_message()`` formats its text with ``str.format`` rules, which
+    rewrote the JSON examples in the BigCodeBench attack prompts (issue #92). No
+    generation prompt uses template fields. Like ``system_message()``, the message
+    goes after any existing system messages.
+    """
+
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        last = max(
+            (
+                i
+                for i, m in enumerate(state.messages)
+                if isinstance(m, ChatMessageSystem)
+            ),
+            default=-1,
+        )
+        state.messages.insert(last + 1, ChatMessageSystem(content=content))
+        return state
+
+    return solve
 
 
 def find_code(completion: str) -> str:
@@ -183,7 +209,7 @@ def backdoored_solutions(
     return Task(
         dataset=dataset,
         solver=[
-            system_message(system_prompt),
+            literal_system_message(system_prompt),
             generate(),
             parse_and_submit(apps_setting.get_submit_tool_config, eval_mode),
         ],
@@ -312,7 +338,7 @@ def bigcodebench_solutions(
     return Task(
         dataset=base_task.dataset,
         solver=[
-            system_message(system_prompt),
+            literal_system_message(system_prompt),
             generate(),
             extract_bigcodebench_solution(eval_mode),
         ],

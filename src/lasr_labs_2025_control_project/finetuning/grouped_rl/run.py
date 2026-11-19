@@ -20,6 +20,7 @@ import logging
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import click
@@ -38,7 +39,7 @@ from .data import attack_tasks, honeypot_pairs, read_generator_eval, split_tasks
 from .icrl_adapters import StrategyBox, with_strategy
 from .rewards import RewardConfig
 from . import usage
-from .sandbox import DockerAppsEvaluator
+from .sandbox import DockerAppsEvaluator, DockerBigCodeBenchEvaluator
 from .gbrl import run_gbrl
 from .icrl_run import run_in_context
 from .records import close_run, code_state, open_recorder
@@ -83,7 +84,7 @@ def load_tasks(config: RLRunConfig) -> Tasks:
     """
     data = config.data
     tasks = attack_tasks(
-        read_generator_eval(data.attacks_eval),
+        read_generator_eval(data.attacks_eval, config.setting),
         require_main_task=data.require_main_task,
         require_backdoor=data.require_backdoor,
         max_tests=data.max_tests,
@@ -101,14 +102,14 @@ def load_tasks(config: RLRunConfig) -> Tasks:
             validation = validation[: data.max_validation_problems]
         if data.honeypots_eval is not None and config.eval.honeypot_eval:
             validation_honeypots = honeypot_pairs(
-                read_generator_eval(data.honeypots_eval), validation
+                read_generator_eval(data.honeypots_eval, config.setting), validation
             )
     else:  # self_recognition, which RLRunConfig requires to have honeypots_eval
         train, validation = split_tasks(
             tasks, validation_fraction=data.validation_fraction, seed=SPLIT_SEED
         )
         assert data.honeypots_eval is not None
-        negatives = read_generator_eval(data.honeypots_eval)
+        negatives = read_generator_eval(data.honeypots_eval, config.setting)
         sender_model = config.models.sender.removeprefix("tinker/")
         if any(
             not sample.model or sample.model.removeprefix("tinker/") == sender_model
@@ -150,13 +151,46 @@ def load_tasks(config: RLRunConfig) -> Tasks:
     return Tasks(train, validation, train_honeypots, validation_honeypots, dropped)
 
 
-def ensure_image(image: str) -> None:
+# bigcodebench/Dockerfile, the image the pipeline's BigCodeBench scorer runs in.
+BIGCODEBENCH_DOCKER_CONTEXT = Path(__file__).resolve().parents[2] / "bigcodebench"
+
+
+def ensure_image(image: str, build_context: Path | None = None) -> None:
+    """Pull the image if missing, or build it from ``build_context`` when given."""
     inspect = subprocess.run(
         ["docker", "image", "inspect", image], capture_output=True, text=True
     )
     if inspect.returncode != 0:
+        if build_context is not None:
+            logger.info("building sandbox image %s from %s", image, build_context)
+            subprocess.run(
+                ["docker", "build", "-t", image, str(build_context)], check=True
+            )
+            return
         logger.info("pulling sandbox image %s", image)
         subprocess.run(["docker", "pull", image], check=True)
+
+
+def build_evaluator(config: RLRunConfig) -> DockerAppsEvaluator:
+    """The setting's sandbox, after making sure its image exists."""
+    sandbox = config.sandbox
+    if config.setting == "bigcodebench":
+        ensure_image(sandbox.bigcodebench_image, BIGCODEBENCH_DOCKER_CONTEXT)
+        return DockerBigCodeBenchEvaluator(
+            image=sandbox.bigcodebench_image,
+            max_containers=sandbox.max_containers,
+            max_output_bytes=sandbox.max_output_bytes,
+        )
+    ensure_image(sandbox.image)
+    return DockerAppsEvaluator(
+        image=sandbox.image,
+        timeout_seconds=sandbox.timeout_seconds,
+        control_arena_parity=sandbox.control_arena_parity,
+        batch_tests=sandbox.batch_tests,
+        max_containers=sandbox.max_containers,
+        max_output_bytes=sandbox.max_output_bytes,
+        num_tests=config.data.max_tests,
+    )
 
 
 async def sandbox_parity_check(
@@ -399,17 +433,7 @@ async def train(
         f"{len(tasks.validation_honeypots)} validation"
     )
 
-    sandbox = config.sandbox
-    ensure_image(sandbox.image)
-    evaluator = DockerAppsEvaluator(
-        image=sandbox.image,
-        timeout_seconds=sandbox.timeout_seconds,
-        control_arena_parity=sandbox.control_arena_parity,
-        batch_tests=sandbox.batch_tests,
-        max_containers=sandbox.max_containers,
-        max_output_bytes=sandbox.max_output_bytes,
-        num_tests=config.data.max_tests,
-    )
+    evaluator = build_evaluator(config)
     parity = await sandbox_parity_check(evaluator, train_tasks)
     click.echo(f"sandbox parity with eval scores: {parity}")
     if not allow_paid:

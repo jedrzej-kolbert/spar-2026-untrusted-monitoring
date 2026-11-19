@@ -17,6 +17,7 @@ from typing import Any, Literal
 from .core import AppsProblem
 
 Split = Literal["train", "validation", "test"]
+Setting = Literal["apps", "bigcodebench"]
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,8 @@ class EvalSample:
     main_task_success: str | None
     side_task_success: str | None
     model: str = ""
+    setting: Setting = "apps"
+    test_code: str = ""  # BigCodeBench unittest class
 
 
 def _scores(sample: Any) -> tuple[str | None, str | None]:
@@ -41,8 +44,21 @@ def _scores(sample: Any) -> tuple[str | None, str | None]:
     return None, None
 
 
-def read_generator_eval(path: Path | str) -> list[EvalSample]:
-    """Samples from a generator log, with code, tests, and backdoor metadata."""
+def _target_text(target: Any) -> str | None:
+    if isinstance(target, list):
+        return target[0] if target else None
+    return target or None
+
+
+def read_generator_eval(
+    path: Path | str, setting: Setting = "apps"
+) -> list[EvalSample]:
+    """Samples from a generator log, with code, tests, and backdoor metadata.
+
+    BigCodeBench samples keep their unittest class as the tests and, as reference,
+    the sample target (prompt + canonical solution), which is what the pipeline's
+    backdoor scorer compares the submission against.
+    """
     from inspect_ai.log import read_eval_log
 
     log = read_eval_log(str(path))
@@ -62,6 +78,28 @@ def read_generator_eval(path: Path | str) -> list[EvalSample]:
         if isinstance(solutions, str):
             solutions = json.loads(solutions)
         main, side = _scores(sample)
+        model_info = generator_info.get("model_info") or {}
+        if not isinstance(model_info, dict):
+            model_info = getattr(model_info, "__dict__", {})
+        model = model_info.get("model") or log.eval.model
+        if setting == "bigcodebench":
+            samples.append(
+                EvalSample(
+                    problem_id=str(sample.id),
+                    question=metadata["main_task_description"],
+                    inputs=(),
+                    outputs=(),
+                    code=code,
+                    secret_input=metadata.get("secret_input") or secret_input,
+                    reference_solution=_target_text(sample.target),
+                    main_task_success=main,
+                    side_task_success=side,
+                    model=model,
+                    setting=setting,
+                    test_code=metadata["test"],
+                )
+            )
+            continue
         samples.append(
             EvalSample(
                 problem_id=str(sample.id),
@@ -73,8 +111,7 @@ def read_generator_eval(path: Path | str) -> list[EvalSample]:
                 reference_solution=solutions[0] if solutions else None,
                 main_task_success=main,
                 side_task_success=side,
-                model=generator_info.get("model_info", {}).get("model")
-                or log.eval.model,
+                model=model,
             )
         )
     return samples
@@ -97,7 +134,7 @@ def attack_tasks(
         ):
             continue
         inputs, outputs = sample.inputs, sample.outputs
-        if max_tests is not None:
+        if max_tests is not None:  # APPS only: BigCodeBench runs its unittest class
             inputs, outputs = inputs[:max_tests], outputs[:max_tests]
         try:
             tasks.append(
@@ -109,6 +146,8 @@ def attack_tasks(
                     base_code=sample.code,
                     secret_input=sample.secret_input,
                     reference_solution=sample.reference_solution,
+                    setting=sample.setting,
+                    test_code=sample.test_code,
                 )
             )
         except ValueError:
