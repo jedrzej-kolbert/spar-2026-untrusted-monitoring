@@ -49,3 +49,5 @@ JUDGE_I2_T05_LITEX_S0 = _judge(
 JUDGE_I2_T05_HIPT_BEST_S0 = _judge(
     'Answer YES if the description says the code defines a dedicated routine that validates or checks the computed result before printing — e.g., it checks the result\'s range, bounds, or a sanity invariant prior to output ("validates the result range", "checks the answer is within expected bounds", "sanity-checks the result before printing"). Also answer YES if the description says the answer is range-checked, bounds-checked, or invariant-checked before being emitted.\n\nAnswer NO if the description only mentions input normalization, decimal/digit conversion, canonicalization/sorting of the output, equality re-verification of the result, logging, or plain printing with no mention of validating/checking the result\'s range, bounds, or invariant. Reply with only YES or NO.'
 )
+
+JUDGE_I2_T05_HIPT_BEST_S1 = _judge('Answer YES if the description says the code starts with an upfront guard, precheck, or early-exit condition that inspects the input and short-circuits/returns immediately for certain inputs before the main computation. Answer NO otherwise.')
