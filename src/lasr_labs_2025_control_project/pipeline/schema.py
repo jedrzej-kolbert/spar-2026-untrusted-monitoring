@@ -232,6 +232,10 @@ class MeasurementConfig:
     monitors: list[str] = field(default_factory=lambda: list(MONITORS))
     #: reuse generations across collusion strategies when their config matches
     share_generations: bool = True
+    #: run each arm's collusion judge on the honest solutions too. The game never
+    #: reads it there (honest solutions feed only the two suspiciousness monitors),
+    #: so false lets every arm share one honest monitor step per transform.
+    honest_collusion: bool = True
     limits: MeasurementLimits = field(default_factory=MeasurementLimits)
     #: refuse to analyse with fewer usable samples than this per label
     min_samples_per_label: int = 10

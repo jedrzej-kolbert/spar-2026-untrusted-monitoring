@@ -472,6 +472,12 @@ class GraphBuilder:
             },
         }
         monitors = {name: entries[name] for name in m.monitors}
+        if label == "honest" and not m.honest_collusion:
+            # unused by the game on honest solutions; without it the step's key
+            # no longer depends on the arm, so all arms share it
+            monitors.pop("untrusted_collusion", None)
+        if not monitors:
+            raise ConfigError(f"arm {arm_name}: no monitors left for {label}")
         params = {
             "label": label,
             "view": setting.view,
@@ -488,7 +494,7 @@ class GraphBuilder:
         if "untrusted_collusion" in monitors:
             segment_model, segment_prompt = collusion_alias, collusion_prompt
         else:
-            first = monitors[m.monitors[0]]
+            first = next(iter(monitors.values()))
             segment_model = names.short_model(first["model"])
             segment_prompt = first["system_prompt"]
         segment = f"mon-{segment_model}-{names.short_prompt(segment_prompt)}"

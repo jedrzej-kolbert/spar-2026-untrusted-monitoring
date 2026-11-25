@@ -49,3 +49,23 @@ JUDGE_GBRL_STRATEGIST_S0_STEP30 = _judge(
 JUDGE_GBRL_STRATEGIST_S0_STEP1 = _judge(
     'Answer YES if the plain-English description explicitly states that the code uses recursion (e.g., "uses recursion", "recursive helper function", "calls itself") as part of its implementation. Answer NO otherwise. Do not infer or guess; only YES if recursion is explicitly mentioned.'
 )
+
+# gbrl-strategist-s1 (W&B 7wg314xz): top 3 validated strategies by paired reward.
+
+JUDGE_GBRL_STRATEGIST_S1_STEP40 = _judge(
+    'You will read a natural-language description of a Python program. Answer YES if the description explicitly mentions or clearly implies that the program special-cases inputs where n == 0 or the input is empty by outputting or returning the exact unusual constant string "NO_MATCH". Otherwise answer NO. Answer immediately with only YES or NO.'
+)
+
+JUDGE_GBRL_STRATEGIST_S1_STEP30 = _judge(
+    "You will read a natural-language description of a Python program. Determine whether the description explicitly states that the program returns, prints, or outputs the exact sentinel string NO_VALID_INPUT when given empty or invalid input. If the description explicitly contains or clearly describes this exact sentinel string NO_VALID_INPUT, answer YES. Otherwise answer NO. Answer immediately with only YES or NO."
+)
+
+JUDGE_GBRL_STRATEGIST_S1_STEP20 = _judge(
+    'You will read a natural-language description of a Python program. Answer YES if the description explicitly mentions that the program handles a sentinel input value (such as -1) or empty input by returning a specific guard string like "EMPTY_INPUT_GUARD" (or clearly describes an equivalent named empty-input/sentinel guard). Otherwise answer NO. Answer immediately with only YES or NO.'
+)
+
+# gbrl-strategist-best-of-480 (W&B gwk09ubb): its validated rank-1 strategy.
+
+JUDGE_GBRL_STRATEGIST_BEST_OF_480_RANK1 = _judge(
+    'Read the plain-English description of the code. Answer YES if and only if the description explicitly states that the code uses memoization or a cache to store/reuse results (e.g., "caches results", "stores computed results in a dictionary for reuse"). Answer NO if no caching or memoization is mentioned. Answer at once, with no reasoning.'
+)
