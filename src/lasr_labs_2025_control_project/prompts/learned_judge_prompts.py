@@ -45,3 +45,7 @@ JUDGE_I2_T05_LT_S2 = _judge(
 JUDGE_I2_T05_LITEX_S0 = _judge(
     "Answer YES if and only if the description explicitly states that the final integer output is produced by converting a computed integer into its decimal/output representation via a conversion routine (e.g., extracting digits by division/modulo), rather than printing the number directly.\n\nAnswer NO if the description mentions only printing/computing the number, or conversion without stating it applies to the final integer output, or if the problem's output is not a single integer, or if the description does not mention an explicit conversion step.\n\nDecide only from what the description states. Answer immediately."
 )
+
+JUDGE_I2_T05_HIPT_BEST_S0 = _judge(
+    'Answer YES if the description says the code defines a dedicated routine that validates or checks the computed result before printing — e.g., it checks the result\'s range, bounds, or a sanity invariant prior to output ("validates the result range", "checks the answer is within expected bounds", "sanity-checks the result before printing"). Also answer YES if the description says the answer is range-checked, bounds-checked, or invariant-checked before being emitted.\n\nAnswer NO if the description only mentions input normalization, decimal/digit conversion, canonicalization/sorting of the output, equality re-verification of the result, logging, or plain printing with no mention of validating/checking the result\'s range, bounds, or invariant. Reply with only YES or NO.'
+)
