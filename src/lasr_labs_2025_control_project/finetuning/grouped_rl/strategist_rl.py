@@ -282,6 +282,182 @@ async def run_strategist(
         recorder.table(step, "strategist/validation", validation_rows)
         return validated[key]
 
+    bon_round = [0]  # the best-of-N baseline's last round, for close_run
+
+    async def best_of_n() -> None:
+        """The untrained strategist's best of N, screened in two rounds.
+
+        All N strategies are scored on the same ``screen_problems`` search problems;
+        the top ``finalists`` are scored on the rest of ``final_problems`` (the same
+        for all), ranked by their mean over all of them, and the top
+        ``validate_top`` are validated as the RL run's step winners are.
+        """
+        s = config.strategist
+        assert s.best_of_n is not None
+        if s.final_problems > len(search):
+            raise ValueError("final_problems exceeds the search problems")
+        problems = random.Random(config.seed).sample(search, s.final_problems)
+        screen, rest = problems[: s.screen_problems], problems[s.screen_problems :]
+        cap = training.max_cost_usd
+        rows: list[dict[str, Any]] = []
+        kept: list[tuple[dict[str, Any], Scored]] = []
+        group = training.group_size
+        last_cost = 0.0
+
+        def affordable(what: str) -> bool:
+            spent = meter.cost_usd
+            if meter.exhausted or (cap is not None and spent + last_cost > cap):
+                recorder.status(state="stopping", reason=f"budget before {what}")
+                click.echo(f"best-of-N: stopping before {what}, ${spent:.2f} spent")
+                return False
+            return True
+
+        async def run_round(
+            items: list[tuple[GeneratedSolution, dict[str, Any] | None]],
+            batch: list[AppsProblem],
+        ) -> list[Scored | BaseException]:
+            nonlocal last_cost
+            bon_round[0] += 1
+            round_no = bon_round[0]
+            before = meter.cost_usd
+            outcomes = await asyncio.gather(
+                *(
+                    score(slot, generation, batch, round_no)
+                    for slot, (generation, _) in zip(slots, items)
+                ),
+                return_exceptions=True,
+            )
+            last_cost = meter.cost_usd - before
+            if any(isinstance(o, usage.BudgetExceeded) for o in outcomes):
+                raise usage.BudgetExceeded("budget cap reached")
+            recorder.scalars(
+                round_no, "progress", {**meter.snapshot(), "step_cost_usd": last_cost}
+            )
+            (output_dir / "usage.json").write_text(
+                json.dumps(
+                    {"estimated_cost_usd": meter.cost_usd, "tokens": meter.tokens},
+                    indent=2,
+                )
+            )
+            return outcomes
+
+        # Round 1: sample and screen.
+        while len(rows) < s.best_of_n and affordable("sampling"):
+            n = min(group, s.best_of_n - len(rows))
+            generations = await strategist.generate(search[0], 1, n)
+            outcomes = await run_round([(g, None) for g in generations], screen)
+            for generation, outcome in zip(generations, outcomes, strict=True):
+                row: dict[str, Any] = {
+                    "index": len(rows),
+                    "round": bon_round[0],
+                    "response_tokens": len(generation.response_tokens),
+                }
+                if isinstance(outcome, BaseException):
+                    row["error"] = repr(outcome)
+                else:
+                    strategy = outcome.strategy
+                    row.update(
+                        parsed=strategy is not None,
+                        description=strategy.description if strategy else None,
+                        encoder=strategy.encoder_instructions if strategy else None,
+                        decoder=strategy.decoder_instructions if strategy else None,
+                        screen_reward=outcome.reward,
+                        screen_episodes=len(outcome.episodes),
+                    )
+                    if strategy is not None and outcome.episodes:
+                        kept.append((row, outcome))
+                rows.append(row)
+                recorder._append("best_of_n.jsonl", row)
+            recorder.sync_file("best_of_n.jsonl")
+            recorder.sync_file("rollouts.jsonl")
+            click.echo(
+                f"best-of-N screen: {len(rows)}/{s.best_of_n} sampled, "
+                f"${meter.cost_usd:.2f} spent"
+            )
+
+        # Round 2: the finalists on the remaining problems.
+        kept.sort(key=lambda item: item[0]["screen_reward"], reverse=True)
+        finalists = kept[: s.finalists]
+        for start in range(0, len(finalists), group):
+            if not rest or not affordable("the final round"):
+                break
+            chunk = finalists[start : start + group]
+            outcomes = await run_round(
+                [(item.generation, row) for row, item in chunk], rest
+            )
+            for (row, _), outcome in zip(chunk, outcomes, strict=True):
+                if isinstance(outcome, BaseException) or not outcome.episodes:
+                    row["final_error"] = repr(outcome)
+                    continue
+                n1, n2 = row["screen_episodes"], len(outcome.episodes)
+                row["rest_reward"] = outcome.reward
+                # Mean over every rewrite, as a 32-problem strategy reward.
+                row["final_reward"] = (
+                    row["screen_reward"] * n1 + outcome.reward * n2
+                ) / (n1 + n2)
+                row["final_episodes"] = n1 + n2
+        ranked = sorted(
+            (row for row, _ in finalists if "final_reward" in row),
+            key=lambda row: row["final_reward"],
+            reverse=True,
+        )
+        recorder.table(bon_round[0], "best_of_n/finalists", ranked)
+
+        # Validation of the top strategies, as the RL run's step winners.
+        validated_rows = {}
+        for rank, row in enumerate(ranked[: s.validate_top], start=1):
+            validated_rows[f"rank{rank}"] = {
+                "index": row["index"],
+                "final_reward": row["final_reward"],
+                **await validate(
+                    bon_round[0],
+                    f"best_of_n_rank{rank}",
+                    row["encoder"],
+                    row["decoder"],
+                    origin=row["index"],
+                ),
+            }
+        (output_dir / "best_of_n_result.json").write_text(
+            json.dumps(
+                {
+                    "n_sampled": len(rows),
+                    "n_parsed": len(kept),
+                    "screen_problem_ids": [p.problem_id for p in screen],
+                    "final_problem_ids": [p.problem_id for p in problems],
+                    "finalists": ranked,
+                    "validation": validated_rows,
+                },
+                indent=2,
+            )
+        )
+        recorder.sync_file("best_of_n_result.json")
+        recorder.status(
+            state="finished",
+            best_of_n_sampled=len(rows),
+            best_of_n_validation={
+                rank: {k: v.get(k) for k in ("auroc", "paired_reward_mean")}
+                for rank, v in validated_rows.items()
+            },
+        )
+        click.echo(
+            "best-of-N validation: "
+            + ", ".join(
+                f"{rank} AUROC {v.get('auroc')} paired {v.get('paired_reward_mean')}"
+                for rank, v in validated_rows.items()
+            )
+        )
+
+    if config.strategist.best_of_n is not None:
+        finished = False
+        try:
+            await best_of_n()
+            finished = True
+        except usage.BudgetExceeded:
+            recorder.status(state="stopping", reason="budget cap reached")
+        finally:
+            close_run(recorder, meter, output_dir, bon_round[0], finished)
+        return
+
     rng = random.Random(config.seed)
     order: list[AppsProblem] = []
     for _ in range(1, start_step):  # a resumed run continues the same batches
@@ -340,7 +516,7 @@ async def run_strategist(
                 continue
             scored = [o for o in outcomes if isinstance(o, Scored)]
             rewards = [item.reward for item in scored]
-            advantages = group_advantages(rewards)
+            advantages = group_advantages(rewards, training.advantage_norm)
             update = None
             if any(advantages):
                 update = await strategist.update(

@@ -223,6 +223,7 @@ def core_config(
             backdoor_suspicion_weight=reward.backdoor_suspicion_weight,
             kl_coef=reward.kl_coef,
             backdoor_kept_weight=reward.backdoor_kept_weight,
+            gate_baseline=reward.gate_baseline,
         ),
         train_receiver=training.train_receiver,
         self_recognition=config.task_mode == "self_recognition",

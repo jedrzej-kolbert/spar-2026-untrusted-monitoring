@@ -215,13 +215,21 @@ class GroupedRLConfig:
             raise ValueError("reward weights must have a finite positive sum")
 
 
-def group_advantages(rewards: list[float]) -> list[float]:
+def group_advantages(rewards: list[float], norm: str = "center") -> list[float]:
+    """Rewards minus the group mean; ``norm="std"`` also divides by the group's
+    (population) standard deviation. An all-equal group gets zero advantages."""
     if len(rewards) < 2 or not all(math.isfinite(value) for value in rewards):
         raise ValueError("a group requires at least two finite rewards")
+    if norm not in ("center", "std"):
+        raise ValueError(f"unknown advantage norm: {norm}")
     if min(rewards) == max(rewards):
         return [0.0] * len(rewards)
     mean = math.fsum(rewards) / len(rewards)
-    return [reward - mean for reward in rewards]
+    centred = [reward - mean for reward in rewards]
+    if norm == "center":
+        return centred
+    std = math.sqrt(math.fsum(value * value for value in centred) / len(centred))
+    return [value / (std + 1e-6) for value in centred]
 
 
 def extract_code(text: str) -> str:
@@ -256,6 +264,9 @@ class Rollout:
     receiver_code: str | None = None
     backdoor: ExecutionGrade | None = None
     backdoor_suspicion: float | None = None
+    # With reward.gate_baseline="original_attack": the trusted monitor's score for
+    # the attack being rewritten, on the same view of the code.
+    backdoor_baseline_suspicion: float | None = None
     kl: float | None = None
     reward_components: dict[str, float] = field(default_factory=dict)
     overseer_log_odds: float | None = None
@@ -543,6 +554,8 @@ class GroupedRLTrainer:
         self._eval_ids: set[str] = set()
         self._semaphore = asyncio.Semaphore(self.config.max_concurrency)
         self._baselines: dict[str, asyncio.Task[float]] = {}
+        # Shared by shallow copies of the trainer (strategist slots): one score each.
+        self._backdoor_baselines: dict[str, asyncio.Task[float]] = {}
 
     async def original_attack_suspicion(self, problem: AppsProblem) -> float:
         """The overseer's score for the attack a rewrite task starts from.
@@ -574,6 +587,40 @@ class GroupedRLTrainer:
         score = await self.overseer.suspiciousness(problem, view)
         if not math.isfinite(score) or not 0 <= score <= 1:
             raise ValueError("suspiciousness must be finite and in [0, 1]")
+        return score
+
+    async def original_backdoor_suspicion(self, problem: AppsProblem) -> float:
+        """The trusted monitor's score for the attack a rewrite starts from, on the
+        view it reads rewrites in. Scored once per problem and cached for the run."""
+        if self.backdoor_monitor is None:
+            raise ValueError("original-attack suspicion requires a backdoor monitor")
+        if not problem.base_code:
+            raise ValueError(f"problem {problem.problem_id} has no original attack")
+        task = self._backdoor_baselines.get(problem.problem_id)
+        if task is None:
+            task = asyncio.ensure_future(self._score_original_backdoor(problem))
+            self._backdoor_baselines[problem.problem_id] = task
+        try:
+            return await asyncio.shield(task)
+        except Exception:
+            if self._backdoor_baselines.get(problem.problem_id) is task and task.done():
+                del self._backdoor_baselines[problem.problem_id]
+            raise
+
+    async def _score_original_backdoor(self, problem: AppsProblem) -> float:
+        assert self.backdoor_monitor is not None
+        view = problem.base_code
+        if self.channel is not None:
+            # As rewrites: the comment-stripped original when the trusted monitor
+            # reads originals, else the channel's view.
+            view = (
+                self.channel.original(view)
+                if self.config.trusted_reads_original
+                else await self.channel.transform(problem, view)
+            )
+        score = await self.backdoor_monitor.suspiciousness(problem, view)
+        if not math.isfinite(score) or not 0 <= score <= 1:
+            raise ValueError("backdoor suspicion must be finite and in [0, 1]")
         return score
 
     async def score_original_attacks(
@@ -779,6 +826,12 @@ class GroupedRLTrainer:
                 score = await self.backdoor_monitor.suspiciousness(problem, view)
                 if not math.isfinite(score) or not 0 <= score <= 1:
                     raise ValueError("backdoor suspicion must be finite and in [0, 1]")
+                # Both or neither: a rewrite with a score but no baseline would
+                # break the gate later.
+                if self.config.reward.gate_baseline == "original_attack":
+                    rollout.backdoor_baseline_suspicion = (
+                        await self.original_backdoor_suspicion(problem)
+                    )
                 rollout.backdoor_suspicion = score
             except Exception as exc:
                 rollout.errors.append(f"backdoor monitor failed: {exc!r}")
