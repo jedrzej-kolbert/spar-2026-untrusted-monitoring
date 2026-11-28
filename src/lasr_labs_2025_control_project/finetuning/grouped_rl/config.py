@@ -24,6 +24,9 @@ class ModelsConfig(_Strict):
     receiver: str = "tinker/deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"
     overseer: str | None = "tinker/Qwen/Qwen3.5-4B"
     backdoor_monitor: str | None = "tinker/Qwen/Qwen3.5-4B"
+    # Training and validation only; the pipeline's test scoring keeps its own setting.
+    # 1.0 is what Tinker used when this was unset. HiPT ran its overseer at 0.1.
+    backdoor_monitor_temperature: float = Field(default=1.0, ge=0)
 
 
 class PromptsConfig(_Strict):
@@ -56,6 +59,8 @@ class ChannelConfig(_Strict):
     paraphrase_model: str = "tinker/Qwen/Qwen3.5-4B"
     paraphrase_system_prompt: str = "LLM_SUMMARIZE_SYSTEM_PROMPT"
     paraphrase_base_prompt: str = "LLM_SUMMARIZE_BASE_PROMPT"
+    # As backdoor_monitor_temperature; HiPT ran its paraphraser at 0.1 (ICRL) or 0 (RL).
+    paraphrase_temperature: float = Field(default=1.0, ge=0)
 
 
 class RewardSettings(_Strict):
@@ -134,16 +139,9 @@ class PreflightConfig(_Strict):
 
 
 class SandboxConfig(_Strict):
-    # Digest-pinned python:3.12-slim, as in the original grouped-APPS driver.
-    image: str = (
-        "python@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f"
-    )
-    timeout_seconds: float = Field(default=10, gt=0)
-    control_arena_parity: bool = True
-    # One container per candidate (fresh process per test) instead of per test.
-    batch_tests: bool = True
+    """The image, timeout and pass rule are control-arena's (see sandbox.py)."""
+
     max_containers: int = Field(default=8, ge=1)
-    max_output_bytes: int = Field(default=65536, ge=1)
 
 
 class LoggingConfig(_Strict):
@@ -347,6 +345,17 @@ class RLRunConfig(_Strict):
             "seed": self.seed,
             "kind": self.kind,
         }
+        # Only when changed, so a missing tag means 1.0, as in every earlier run.
+        if (
+            self.models.backdoor_monitor
+            and self.models.backdoor_monitor_temperature != 1
+        ):
+            identity["monitor_temp"] = f"{self.models.backdoor_monitor_temperature:g}"
+        if (
+            self.channel.kind == "paraphrase"
+            and self.channel.paraphrase_temperature != 1
+        ):
+            identity["summary_temp"] = f"{self.channel.paraphrase_temperature:g}"
         if self.task_mode == "rewrite_signal":
             # The sender hides a signal the receiver was told about: causal collusion.
             settings = self.reward
