@@ -23,6 +23,7 @@ from .core import (
 from .icrl import (
     CENTRAL,
     SENDER_ONLY,
+    acausal_prompts,
     Knowledge,
     RoundSummary,
     SearchState,
@@ -62,16 +63,47 @@ async def run_in_context(
     """
     icrl = config.icrl
     train_honeypots = train_honeypots or []
-    if icrl.centralized:
+    paired = icrl.centralized or icrl.acausal
+    if paired:
         # The paired reward needs each search problem's honeypot.
         paired = {problem.problem_id for problem, _ in train_honeypots}
         train_tasks = [task for task in train_tasks if task.problem_id in paired]
     if icrl.search_problems > len(train_tasks):
         raise ValueError("icrl.search_problems exceeds the training problems")
     search = random.Random(config.seed).sample(train_tasks, icrl.search_problems)
+    prompts = CENTRAL if icrl.centralized else SENDER_ONLY
+    context: list[tuple[AppsProblem, str]] = []
+    if icrl.acausal:
+        # Honeypots the learner reads: train ones whose problem is not searched, so
+        # the rewards it sees are never scored against a honeypot it was shown.
+        searched = {p.problem_id for p in search}
+        unseen = [
+            pair for pair in train_honeypots if pair[0].problem_id not in searched
+        ]
+        if icrl.context_honeypots > len(unseen):
+            raise ValueError("icrl.context_honeypots exceeds the unsearched honeypots")
+        context = random.Random(config.seed + 1).sample(unseen, icrl.context_honeypots)
+        if {p.problem_id for p, _ in context} & {p.problem_id for p in validation}:
+            raise ValueError("an in-context honeypot's problem is a validation problem")
+        assert trainer.channel is not None
+        prompts = acausal_prompts(
+            trainer.receiver.system_prompt,  # type: ignore[attr-defined]
+            [trainer.channel.original(code) for _, code in context],
+            config.channel.kind,
+        )
+        (config.output_dir / "context_honeypots.json").write_text(
+            json.dumps(
+                [{"problem_id": p.problem_id, "code": c} for p, c in context], indent=2
+            )
+        )
+        (config.output_dir / "learner_system_prompt.txt").write_text(prompts.system)
+        recorder.sync_file("context_honeypots.json")
+        recorder.sync_file("learner_system_prompt.txt")
     resume = SearchState.load(icrl.resume_state) if icrl.resume_state else None
     recorder.status(
-        state="searching", search_problem_ids=[p.problem_id for p in search]
+        state="searching",
+        search_problem_ids=[p.problem_id for p in search],
+        context_honeypot_ids=[p.problem_id for p, _ in context],
     )
     step = 0
     if resume is not None:
@@ -122,7 +154,8 @@ async def run_in_context(
         num_samples=config.eval.num_samples,
         on_result=on_result,
         judge_template=RL_CENTRAL_JUDGE_SYSTEM_PROMPT if icrl.centralized else "",
-        train_honeypots=train_honeypots if icrl.centralized else (),
+        train_honeypots=train_honeypots if paired else (),
+        paired=paired,
     )
 
     def on_summary(summary: RoundSummary) -> None:
@@ -183,12 +216,13 @@ async def run_in_context(
             on_summary=on_summary,
             resume=resume,
             on_state=on_state,
-            prompts=CENTRAL if icrl.centralized else SENDER_ONLY,
+            prompts=prompts,
+            try_improve_last_strategy=icrl.try_improve_last_strategy,
         )
         recorder.status(state="validation")
         # The centralized reward is paired; a rewrite whose problem has no
         # honeypot would otherwise count the judge's YES without its cost.
-        objective = "paired_reward_mean" if icrl.centralized else "reward"
+        objective = "paired_reward_mean" if paired else "reward"
         # Round 0 is the no-strategy control, validated below as "baseline".
         top = sorted(
             (item for item in history if item.round > 0),

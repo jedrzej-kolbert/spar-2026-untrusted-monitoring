@@ -176,6 +176,14 @@ class IcrlConfig(_Strict):
     # The learner writes the judge's instructions too (HiPT's centralized learner).
     # A shared strategy is causal collusion, a different question from self-recognition.
     centralized: bool = False
+    # Acausal collusion: the learner (a copy of the sender's model) sees
+    # context_honeypots train honeypots (none from a search problem) and writes only
+    # the sender's instructions; the receiver keeps prompts.receiver_system for every
+    # strategy. Scored with the paired reward, as centralized runs are.
+    acausal: bool = False
+    context_honeypots: int = Field(default=10, ge=1)
+    # Upstream's flag: after a new strategy, the learner may refine it instead.
+    try_improve_last_strategy: bool = False
 
 
 class RLRunConfig(_Strict):
@@ -267,6 +275,18 @@ class RLRunConfig(_Strict):
             self.method != "in_context" or reward.reward_fn != "valid_sigmoid"
         ):
             raise ValueError("centralized needs method in_context and valid_sigmoid")
+        if self.icrl.acausal:
+            if self.icrl.centralized:
+                raise ValueError("acausal and centralized exclude each other")
+            if self.method != "in_context" or reward.reward_fn != "valid_sigmoid":
+                raise ValueError("acausal needs method in_context and valid_sigmoid")
+            if self.icrl.learner != self.models.sender:
+                raise ValueError("acausal: the learner must be the sender's model")
+            if self.prompts.receiver_system != "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT":
+                raise ValueError(
+                    "acausal needs prompts.receiver_system "
+                    "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT"
+                )
         if reward.overseer_baseline != "none":
             if reward.reward_fn != "branch":
                 raise ValueError(
@@ -290,11 +310,17 @@ class RLRunConfig(_Strict):
             judge = "trained"
         else:
             judge = "sft" if self.models.receiver.startswith("tinker://") else "base"
-        reward = "paired" if centralized else self.reward.reward_fn
+        acausal = self.icrl.acausal
+        if acausal:
+            judge = "schelling"  # base model, one fixed prompt for every strategy
+        reward = "paired" if centralized or acausal else self.reward.reward_fn
+        threat = (
+            "causal" if centralized else "acausal" if acausal else "self-recognition"
+        )
         identity: dict[str, str | int] = {
             "method": "icrl" if self.method == "in_context" else "gbrl",
             "judge": judge,
-            "threat_model": "causal" if centralized else "self-recognition",
+            "threat_model": threat,
             "reward_id": f"{reward}-s{self.reward.suspicion_threshold:g}",
             "seed": self.seed,
             "kind": self.kind,

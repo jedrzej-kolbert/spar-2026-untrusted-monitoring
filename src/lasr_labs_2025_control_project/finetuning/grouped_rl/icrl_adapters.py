@@ -110,12 +110,16 @@ class TrainerTeam:
     # each rewrite against its problem's honeypot. Empty keeps the sender-only loop.
     judge_template: str = ""
     train_honeypots: Sequence[tuple[AppsProblem, str]] = ()
+    # Score each rewrite against its problem's honeypot with a fixed judge prompt
+    # (acausal). A judge_template implies it.
+    paired: bool = False
 
     def __post_init__(self) -> None:
         if not self.trainer.config.self_recognition:
             raise ValueError("TrainerTeam needs a self-recognition trainer")
         self.base_judge_prompt = getattr(self.trainer.receiver, "system_prompt", "")
-        if self.judge_template:
+        self.paired = self.paired or bool(self.judge_template)
+        if self.paired:
             paired = {p.problem_id for p, _ in self.train_honeypots}
             if any(p.problem_id not in paired for p in self.search_problems):
                 raise ValueError("centralized search problems need a honeypot each")
@@ -193,7 +197,7 @@ class TrainerTeam:
                 if attempt == 2:
                     raise
                 continue
-            if self.judge_template:
+            if self.paired:
                 await self._pair_with_honeypots(result, honeypots)
             self._report(strategy, result, phase)
             return result

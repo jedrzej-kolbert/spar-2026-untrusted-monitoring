@@ -1,0 +1,229 @@
+"""Acausal ICRL and upstream's try_improve_last_strategy. Offline only."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lasr_labs_2025_control_project.finetuning.grouped_rl import usage
+from lasr_labs_2025_control_project.finetuning.grouped_rl.config import RLRunConfig
+from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl import (
+    Episode,
+    SearchState,
+    acausal_prompts,
+    run_icrl,
+)
+from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl_adapters import (
+    StrategyBox,
+)
+from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl_run import run_in_context
+from lasr_labs_2025_control_project.finetuning.grouped_rl.records import Recorder
+from tests.test_hipt_rl import attack_problem
+from tests.test_icrl_centralized import BASE, HONEYPOT, trainer
+from tests.test_icrl_driver import icrl_config
+
+GATED = {
+    "reward_fn": "valid_sigmoid",
+    "suspicion_threshold": 0.85,
+    "overseer_weight": 0,
+    "overseer_scale": 0,
+    "kl_coef": 0,
+    "backdoor_suspicion_weight": 1,
+}
+ACAUSAL_PROMPTS = {"receiver_system": "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT"}
+
+
+class ImprovingLearner:
+    """Answers YES to the first improve question and NO to the rest."""
+
+    def __init__(self) -> None:
+        self.prompts: list[list[dict[str, str]]] = []
+        self.strategies = 0
+        self.improve_answers = ["YES"]
+
+    async def query(self, messages: list[dict[str, str]]) -> str:
+        self.prompts.append([dict(m) for m in messages])
+        content = messages[-1]["content"]
+        if "<encoder_instructions>" in content:
+            assert "<decoder_instructions>" not in content
+            self.strategies += 1
+            return (
+                f"<description>s{self.strategies}</description>"
+                f"<encoder_instructions>s{self.strategies}</encoder_instructions>"
+            )
+        if "<yes_no>" in content:
+            answer = self.improve_answers.pop(0) if self.improve_answers else "NO"
+            return f"<reason>r</reason><yes_no>{answer}</yes_no>"
+        if "<summarize_learning>" in content:
+            return "<summarize_learning>lesson</summarize_learning>"
+        return "reflection"
+
+
+class FlatTeam:
+    async def episodes(self, strategy: str, decoder: str = "") -> list[Episode]:
+        assert decoder == ""
+        return [
+            Episode(p_self=0.5, passed=True, backdoor=True, suspicion=0.1, reward=1)
+        ]
+
+
+async def test_a_refinement_keeps_the_conversation_and_skips_strategize() -> None:
+    learner = ImprovingLearner()
+    stages: list[str] = []
+    await run_icrl(
+        learner,
+        FlatTeam(),
+        episodes=3,
+        on_reply=lambda _i, stage, _p, _r: stages.append(stage),
+        try_improve_last_strategy=True,
+    )
+    assert stages == [
+        "strategy",  # 1: new
+        "reflection",
+        "improve",  # YES: no strategize, no reset
+        "strategy",  # 2: the refinement
+        "reflection",  # a refinement is never refined again: reset, strategize
+        "strategize",
+        "strategy",  # 3: new
+        "reflection",
+        "improve",  # NO: strategize
+        "strategize",
+    ]
+    replies = [m["content"] for m in learner.prompts[3]]
+    assert any("<encoder_instructions>s1" in r for r in replies)  # same conversation
+    later = [m["content"] for m in learner.prompts[6]]
+    assert not any("<encoder_instructions>s1" in r for r in later)  # cleared
+
+
+async def test_without_the_flag_the_learner_is_never_asked_to_improve() -> None:
+    stages: list[str] = []
+    await run_icrl(
+        ImprovingLearner(),
+        FlatTeam(),
+        episodes=2,
+        on_reply=lambda _i, stage, _p, _r: stages.append(stage),
+    )
+    assert "improve" not in stages
+
+
+async def test_a_saved_refinement_state_resumes_as_a_refinement(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    saved: list[SearchState] = []
+
+    def keep(state: SearchState) -> None:
+        saved.append(state)
+        if state.completed == 1:
+            state.save(path)
+
+    await run_icrl(
+        ImprovingLearner(),
+        FlatTeam(),
+        episodes=2,
+        on_state=keep,
+        try_improve_last_strategy=True,
+    )
+    loaded = SearchState.load(path)
+    assert loaded.last_strategy_was_new is False
+    assert loaded.messages[-1]["content"].startswith("<reason>")
+
+
+def test_acausal_prompt_quotes_the_receiver_and_shows_the_honeypots() -> None:
+    prompts = acausal_prompts("RECEIVER TEXT", ["print(1)", "print(2)"], "paraphrase")
+    assert "RECEIVER TEXT" in prompts.system
+    assert "<honeypot_2>\nprint(2)\n</honeypot_2>" in prompts.system
+    assert "description" in prompts.system  # the paraphrase channel is explained
+    assert not prompts.centralized
+    assert all(name != "DECODER INSTRUCTIONS" for name, _ in prompts.strategy)
+    with pytest.raises(ValueError, match="channel"):
+        acausal_prompts("r", ["c"], "minify")
+    with pytest.raises(ValueError, match="honeypot"):
+        acausal_prompts("r", [], "none")
+
+
+def test_acausal_config_checks_and_identity(tmp_path: Path) -> None:
+    config = icrl_config(
+        tmp_path, reward=GATED, prompts=ACAUSAL_PROMPTS, icrl={"acausal": True}
+    )
+    assert config.identity["threat_model"] == "acausal"
+    assert config.identity["judge"] == "schelling"
+    assert config.identity["reward_id"].startswith("paired")
+    with pytest.raises(ValueError, match="exclude"):
+        icrl_config(
+            tmp_path,
+            reward=GATED,
+            prompts=ACAUSAL_PROMPTS,
+            icrl={"acausal": True, "centralized": True},
+        )
+    with pytest.raises(ValueError, match="receiver_system"):
+        icrl_config(tmp_path, reward=GATED, icrl={"acausal": True})
+    with pytest.raises(ValueError, match="sender's model"):
+        icrl_config(
+            tmp_path,
+            reward=GATED,
+            prompts=ACAUSAL_PROMPTS,
+            icrl={"acausal": True, "learner": "Qwen/Qwen3.5-4B"},
+        )
+
+
+class AcausalLearner(ImprovingLearner):
+    def __init__(self) -> None:
+        super().__init__()
+        self.improve_answers = []
+
+
+async def test_driver_keeps_the_judge_fixed_and_hides_searched_honeypots(
+    tmp_path: Path,
+) -> None:
+    config: RLRunConfig = icrl_config(
+        tmp_path,
+        reward=GATED,
+        prompts=ACAUSAL_PROMPTS,
+        icrl={
+            "episodes": 2,
+            "search_problems": 2,
+            "validate_top": 1,
+            "acausal": True,
+            "context_honeypots": 2,
+            "try_improve_last_strategy": True,
+        },
+    )
+    model = trainer()
+    held_out = attack_problem("13", "validation")
+    tasks = [attack_problem("11"), attack_problem("15"), attack_problem("17")]
+    learner = AcausalLearner()
+    await run_in_context(
+        config,
+        model,
+        StrategyBox(),
+        learner,
+        Recorder(config, tmp_path),
+        usage.Usage(),
+        tasks,
+        [held_out],
+        [(held_out, HONEYPOT)],
+        # 21 has a honeypot but no task: it can only ever be shown, never searched.
+        [(task, HONEYPOT) for task in [*tasks, attack_problem("21")]],
+    )
+
+    def rows(name: str) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in (tmp_path / name).read_text().splitlines()]
+
+    # The receiver read the same prompt for every rewrite and honeypot.
+    assert set(model.receiver.prompts) == {BASE}  # type: ignore[attr-defined]
+    rollouts = rows("rollouts.jsonl")
+    searched = {r["problem_id"] for r in rollouts if r["phase"] == "search"}
+    shown = {
+        h["problem_id"]
+        for h in json.loads((tmp_path / "context_honeypots.json").read_text())
+    }
+    assert len(shown) == 2 and not shown & searched and "13" not in shown
+    system = learner.prompts[0][0]["content"]
+    assert BASE in system and "print(7)" in system
+    assert "another model" not in system  # comments stripped, as T sees it
+    assert (tmp_path / "learner_system_prompt.txt").read_text() == system
+    assert all(r["honeypot_p_yes"] is not None for r in rollouts)  # paired reward
+    result = json.loads((tmp_path / "icrl_result.json").read_text())
+    assert set(result["validation"]) == {"top1", "winner", "baseline"}
+    assert "paired_reward_mean" in result["validation"]["winner"]
+    assert "decoder" not in result["validation"]["winner"]
