@@ -169,6 +169,10 @@ It writes `best_of_n.jsonl` (all 480, with their screening scores) and `best_of_
 
 The test split is scored as for ICRL winners: the frozen sender rewrites U's **test-split** attacks with a strategy, and the judge, with that strategy's decoder, is the untrusted collusion monitor in the safety game. `conf/experiment/rl/gbrl_strategist_s1_test.yaml` is the worked example.
 
+> **The pipeline no longer recognises the stored test results.** Since main's commit `c8da839` ("Put prompt text digests in pipeline node keys"), each pipeline step's identity includes the text of the prompts it uses, not just their names. Every output stored before that change has a different identity, so the pipeline doesn't recognise it as done. That includes all test-split results for s0, s1 and best-of-480. Running `rl/gbrl_strategist_test` or `rl/gbrl_strategist_s1_test` now would redo every paid step: 34 and 37 steps respectively, roughly $60 for s1's config. The stored results and figures are still valid; only reuse is affected.
+>
+> To add an arm without paying again for the old ones, either give the new arm its own config, or point `inputs.<step id>` at the stored `.eval` files as step 4 does for the honest solutions. Before any paid run, run the plan without `allow_paid` (step 5) and check that only the steps you expect are marked to run.
+
 1. **Pick the strategies.** The winner is `strategist_result.json`, which the pipeline reads directly. For any other validated step, copy its row from `validation.jsonl` into a file of the same shape in `test_strategies/`: `{"winner": {"description", "strategy", "decoder", "encoder_instructions", "decoder_instructions", "round"}, "validation": {...}}`.
 2. **Add each judge prompt** to `prompts/learned_judge_prompts.py` as `JUDGE_<NAME> = _judge("<decoder, verbatim>")`. Copy the decoder exactly; the judge prompt is how the monitor knows what to look for.
 3. **Write the test config.** Copy `gbrl_strategist_s1_test.yaml` and give each strategy an arm, with `collusion_prompt: JUDGE_<NAME>` and `rewrite.strategy_result: <its JSON>`. Keep the `no_strategy` control.
