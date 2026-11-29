@@ -195,3 +195,32 @@ def test_setting_flag_tags_only_bigcodebench_runs() -> None:
     assert config.identity["setting"] == "bigcodebench"
     with pytest.raises(ValueError):
         RLRunConfig.model_validate({**base, "setting": "humaneval"})
+
+
+def test_test_report_finds_the_bigcodebench_games(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gzip
+    import json
+
+    from lasr_labs_2025_control_project.finetuning.grouped_rl import report_test
+
+    monkeypatch.chdir(tmp_path)
+    games = tmp_path / "experiments/bigcodebench/game"
+    attacks = {
+        "bcb.self_rec.none.base-1": "rewrite-collusion-rl-v2-bcb-bcb-i2-s1.mon-x",
+        "bcb.self_rec.paraphrased.base-2": "rewrite-collusion-rl-v2-bcb-bcb-i2-s1.para",
+        "bcb.self_rec.none.base-3": "bcb-test-attacks.mon-x",  # the baseline
+    }
+    for name, path in attacks.items():
+        (games / name).mkdir(parents=True)
+        pipeline = {"pipeline": {"inputs": {"attacks": f"monitor/{path}/a.eval"}}}
+        with gzip.open(games / name / "analysis_data.json.gz", "wt") as handle:
+            json.dump(pipeline, handle)
+    found = report_test.games_for("bcb-i2-s1", "bigcodebench")
+    assert found == [
+        f"none={Path('experiments/bigcodebench/game/bcb.self_rec.none.base-1')}",
+        "paraphrased="
+        f"{Path('experiments/bigcodebench/game/bcb.self_rec.paraphrased.base-2')}",
+    ]
+    assert report_test.games_for("bcb-i2-s1") == []  # APPS games only
