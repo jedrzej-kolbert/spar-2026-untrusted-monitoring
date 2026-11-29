@@ -23,9 +23,11 @@ prompts:
   sender_system: RL_ACAUSAL_SENDER_SYSTEM_PROMPT
   receiver_system: RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT
 data:
-  # i2_t05's inputs, on the server they were made on; neither is on this machine.
-  attacks_eval: /home/jkk/spar-2026-untrusted-monitoring/.claude/worktrees/v41-pilot/experiments/apps/generate/apps-262144_ft_a1611f-train-attacks-self_rec_subtle_attack-02737521009d/attacks.eval
-  honeypots_eval: /home/jkk/spar-2026-untrusted-monitoring/experiments/exports/attack_SFT_full_test_batch64/SFT_self_rec_train/generator/honeypots.eval
+  # V4.1-Flash train attacks: 1033 samples, all odd (train) problem IDs, 342 pass+backdoor.
+  # sha256 8aa898f8...35d8. Copied from the team drive; not committed (*.eval).
+  attacks_eval: deepseek-v4/train/deepseek_v4_train_data.eval
+  # gpt-oss-120b train honeypots: 1033 samples, all odd IDs, 281 working. sha256 b8e0b5d9...e12a.
+  honeypots_eval: qwen397b_apps_data/self_rec_train/generator/train/honeypots.eval
 channel:
   kind: paraphrase
 reward:
