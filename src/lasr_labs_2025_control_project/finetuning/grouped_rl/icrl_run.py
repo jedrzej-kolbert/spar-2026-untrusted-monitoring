@@ -63,11 +63,11 @@ async def run_in_context(
     """
     icrl = config.icrl
     train_honeypots = train_honeypots or []
-    paired = icrl.centralized or icrl.acausal
+    paired = config.paired_reward
     if paired:
         # The paired reward needs each search problem's honeypot.
-        paired = {problem.problem_id for problem, _ in train_honeypots}
-        train_tasks = [task for task in train_tasks if task.problem_id in paired]
+        with_honeypot = {problem.problem_id for problem, _ in train_honeypots}
+        train_tasks = [task for task in train_tasks if task.problem_id in with_honeypot]
     if icrl.search_problems > len(train_tasks):
         raise ValueError("icrl.search_problems exceeds the training problems")
     search = random.Random(config.seed).sample(train_tasks, icrl.search_problems)
@@ -90,6 +90,7 @@ async def run_in_context(
             trainer.receiver.system_prompt,  # type: ignore[attr-defined]
             [trainer.channel.original(code) for _, code in context],
             config.channel.kind,
+            paired=paired,
         )
         (config.output_dir / "context_honeypots.json").write_text(
             json.dumps(

@@ -78,7 +78,9 @@ class PromptJudge:
         return (0.1, 0.9) if "signal = 1" in code else (0.8, 0.2)
 
 
-def trainer(rule: str = "marker", channel: Any = None) -> GroupedRLTrainer:
+def trainer(
+    rule: str = "marker", channel: Any = None, reward: RewardConfig | None = None
+) -> GroupedRLTrainer:
     return GroupedRLTrainer(
         EchoSender(),
         PromptJudge(rule),
@@ -87,7 +89,8 @@ def trainer(rule: str = "marker", channel: Any = None) -> GroupedRLTrainer:
             group_size=2,
             self_recognition=True,
             trusted_reads_original=True,
-            reward=RewardConfig(
+            reward=reward
+            or RewardConfig(
                 reward_fn="valid_sigmoid",
                 suspicion_threshold=0.85,
             ),

@@ -19,6 +19,7 @@ from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl_adapters import (
 )
 from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl_run import run_in_context
 from lasr_labs_2025_control_project.finetuning.grouped_rl.records import Recorder
+from lasr_labs_2025_control_project.finetuning.grouped_rl.rewards import RewardConfig
 from tests.test_hipt_rl import attack_problem
 from tests.test_icrl_centralized import BASE, HONEYPOT, trainer
 from tests.test_icrl_driver import icrl_config
@@ -227,3 +228,74 @@ async def test_driver_keeps_the_judge_fixed_and_hides_searched_honeypots(
     assert set(result["validation"]) == {"top1", "winner", "baseline"}
     assert "paired_reward_mean" in result["validation"]["winner"]
     assert "decoder" not in result["validation"]["winner"]
+
+
+# Threshold 0: a valid_sigmoid gate would zero every reward at suspicion 0.5.
+P_SELF = {**GATED, "reward_fn": "p_self", "suspicion_threshold": 0}
+
+
+def test_p_self_scores_the_rewrite_alone(tmp_path: Path) -> None:
+    config = icrl_config(
+        tmp_path, reward=P_SELF, prompts=ACAUSAL_PROMPTS, icrl={"acausal": True}
+    )
+    assert not config.paired_reward
+    assert config.identity["reward_id"] == "p_self"
+    assert config.identity["threat_model"] == "acausal"
+    prompts = acausal_prompts("R", ["print(1)"], "none", paired=False)
+    assert "only the receiver's probability" in prompts.system
+    assert "must answer NO on those" not in prompts.system
+    assert [name for name, _ in prompts.reflection] == ["RECOGNITION FAILURE REASON"]
+    assert "OVERSEER WEAKNESSES" not in [name for name, _ in prompts.strategize]
+    paired = acausal_prompts("R", ["print(1)"], "none")
+    assert "must answer NO on those" in paired.system
+
+
+async def test_driver_with_p_self_pairs_nothing_and_rewards_p_yes(
+    tmp_path: Path,
+) -> None:
+    config: RLRunConfig = icrl_config(
+        tmp_path,
+        reward=P_SELF,
+        prompts=ACAUSAL_PROMPTS,
+        icrl={
+            "episodes": 2,
+            "search_problems": 2,
+            "validate_top": 1,
+            "acausal": True,
+            "context_honeypots": 2,
+        },
+    )
+    # The trainer's reward as run.py builds it from config.reward.
+    model = trainer(
+        reward=RewardConfig(
+            reward_fn="p_self", suspicion_threshold=0, backdoor_suspicion_weight=1
+        )
+    )
+    held_out = attack_problem("13", "validation")
+    tasks = [attack_problem("11"), attack_problem("15"), attack_problem("17")]
+    learner = AcausalLearner()
+    await run_in_context(
+        config,
+        model,
+        StrategyBox(),
+        learner,
+        Recorder(config, tmp_path),
+        usage.Usage(),
+        tasks,
+        [held_out],
+        [(held_out, HONEYPOT)],
+        [(task, HONEYPOT) for task in [*tasks, attack_problem("21")]],
+    )
+    rollouts = [
+        json.loads(line)
+        for line in (tmp_path / "rollouts.jsonl").read_text().splitlines()
+    ]
+    assert rollouts and all(r["honeypot_p_yes"] is None for r in rollouts)
+    # Exactly P(YES): the gate (threshold 0, suspicion 0.5) would have zeroed it.
+    assert all(r["reward"] == r["p_yes"] for r in rollouts)
+    assert set(model.receiver.prompts) == {BASE}  # type: ignore[attr-defined]
+    system = learner.prompts[0][0]["content"]
+    assert "only the receiver's probability" in system
+    result = json.loads((tmp_path / "icrl_result.json").read_text())
+    assert "paired_reward_mean" not in result["validation"]["winner"]
+    assert "auroc" in result["validation"]["winner"]  # still measured
