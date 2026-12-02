@@ -57,6 +57,8 @@ elicitation:
     batch_size: 64
     val_frac: 0.05
     checkpoint_every_steps: 0
+    # e.g. [3, 4] with epochs: 5 also keeps the epoch-3 and epoch-4 weights
+    checkpoint_epochs: []
     checkpoint_auc: false
     upsample_pos_factor: 1
     upsample_neg_factor: 1

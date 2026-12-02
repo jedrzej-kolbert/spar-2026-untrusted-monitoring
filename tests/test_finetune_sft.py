@@ -133,11 +133,15 @@ def test_wrong_target_model_is_an_error():
 
 def test_checkpoint_timing_and_auc():
     examples = [{"messages": []}]
-    for epochs, interval, expected_steps in (
-        (0, 2, [0]),
-        (2, 2, [2]),
-        (3, 2, [2, 3]),
-        (0, 0, [0]),
+    # one example, so one step per epoch
+    for epochs, interval, by_epoch, expected_steps in (
+        (0, 2, (), [0]),
+        (2, 2, (), [2]),
+        (3, 2, (), [2, 3]),
+        (0, 0, (), [0]),
+        (5, 0, (3, 4), [3, 4, 5]),
+        (5, 0, (3, 4, 5), [3, 4, 5]),
+        (4, 2, (2, 3), [2, 3, 4]),
     ):
         client = Mock()
         client.save_weights_for_sampler.side_effect = lambda name, ttl_seconds: Mock(
@@ -155,11 +159,19 @@ def test_checkpoint_timing_and_auc():
                 epochs=epochs,
                 val_frac=0,
                 checkpoint_every_steps=interval,
+                checkpoint_epochs=by_epoch,
                 eval_examples=[(1, "s", "a"), (0, "s", "h")],
             )
         assert auc.call_count == len(expected_steps)
         assert client.save_weights_for_sampler.call_count == len(expected_steps)
         assert auc.call_args.args[0] == final_path
+        names = [
+            c.kwargs["name"] for c in client.save_weights_for_sampler.call_args_list
+        ]
+        saved_by_step = {e for e in by_epoch if interval and e % interval == 0}
+        assert {f"self_rec_u-epoch-{e}" for e in set(by_epoch) - saved_by_step} <= set(
+            names
+        )
         for call in client.save_weights_for_sampler.call_args_list:
             assert call.kwargs["ttl_seconds"] is None
 

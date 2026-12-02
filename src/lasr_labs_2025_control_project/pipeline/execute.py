@@ -476,6 +476,7 @@ def _finetune_tinker(
             seed=node.seed,
             val_frac=hyper["val_frac"],
             checkpoint_every_steps=hyper["checkpoint_every_steps"],
+            checkpoint_epochs=hyper.get("checkpoint_epochs", ()),
             eval_examples=eval_examples,
             tracker=tracker,
             usage=usage,

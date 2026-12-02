@@ -35,7 +35,7 @@ import json
 import logging
 import random
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Sequence
 
 import click
 
@@ -195,6 +195,7 @@ def finetune(
     seed: int = 0,
     val_frac: float = 0.05,
     checkpoint_every_steps: int = 0,
+    checkpoint_epochs: Sequence[int] = (),
     eval_examples: Optional[list[tuple[int, str, str]]] = None,
     tracker: Optional[StageRun] = None,
     usage: Optional[dict[str, int]] = None,
@@ -212,6 +213,8 @@ def finetune(
 
     if checkpoint_every_steps < 0:
         raise ValueError("checkpoint_every_steps must be nonnegative")
+    if any(not 1 <= e <= epochs for e in checkpoint_epochs):
+        raise ValueError(f"checkpoint_epochs must lie in 1..{epochs}")
     # A StageRun that was never entered has no W&B run, so every call is a no-op.
     track = tracker if tracker is not None else StageRun("finetune", "", config={})
     track.define_curve("train/loss", "train/step")
@@ -278,7 +281,6 @@ def finetune(
         return path
 
     step = 0
-    last_checkpoint = None
     for epoch in range(epochs):
         rng.shuffle(data)
         for batch in _batches(data, batch_size):
@@ -301,15 +303,11 @@ def finetune(
                     {"train/step": step, "train/epoch": epoch, "train/loss": loss}
                 )
             if checkpoint_every_steps and step % checkpoint_every_steps == 0:
-                last_checkpoint = save(f"{checkpoint_name}-step-{step}", step)
+                save(f"{checkpoint_name}-step-{step}", step)
+        if epoch + 1 in checkpoint_epochs and step not in checkpoints:
+            save(f"{checkpoint_name}-epoch-{epoch + 1}", step)
 
-    final_path = last_checkpoint
-    if (
-        final_path is None
-        or not checkpoint_every_steps
-        or step % checkpoint_every_steps
-    ):
-        final_path = save(checkpoint_name, step)
+    final_path = checkpoints.get(step) or save(checkpoint_name, step)
     if val_examples:
         stats = evaluate_checkpoint(final_path, val_examples, usage)
         track.summary({f"heldout/{k}": v for k, v in stats.items()})

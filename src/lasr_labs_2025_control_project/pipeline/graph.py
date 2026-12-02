@@ -406,6 +406,9 @@ class GraphBuilder:
                 val_frac=training.val_frac,
                 checkpoint_every_steps=training.checkpoint_every_steps,
             )
+            # Only when set, so earlier fine-tunes keep their hashes.
+            if training.checkpoint_epochs:
+                hyper["checkpoint_epochs"] = sorted(set(training.checkpoint_epochs))
             if training.checkpoint_auc:
                 deps["eval_attacks"] = self.test_input("attacks", transform)
                 deps["eval_honeypots"] = self.test_input("honeypots", transform)

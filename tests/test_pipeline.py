@@ -348,6 +348,19 @@ def test_u_temperature_reaches_only_u_generations() -> None:
     assert {n.info["role"] for n in gens.values()} == {"U", "H"}
 
 
+def test_checkpoint_epochs_reach_only_finetunes() -> None:
+    base = hashes("experiment=self_rec")
+    assert (
+        hashes("experiment=self_rec", "elicitation.training.checkpoint_epochs=[]")
+        == base
+    )
+    ep = hashes("experiment=self_rec", "elicitation.training.checkpoint_epochs=[3]")
+    assert all(
+        ep[k] == base[k] for k in base if k.startswith(("generate", "transform"))
+    )
+    assert all(ep[k] != base[k] for k in base if k.startswith("finetune"))
+
+
 def test_editing_a_prompt_reruns_the_nodes_that_send_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

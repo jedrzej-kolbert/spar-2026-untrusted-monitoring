@@ -129,6 +129,8 @@ class TrainingConfig:
     val_frac: float = 0.05
     #: save and score a checkpoint every N steps (Tinker; 0 = final only)
     checkpoint_every_steps: int = 0
+    #: also save a checkpoint after each of these epochs (Tinker; 1-based)
+    checkpoint_epochs: list[int] = field(default_factory=list)
     #: score checkpoints on this experiment's test attacks vs honeypots (Tinker)
     checkpoint_auc: bool = False
     upsample_pos_factor: int = 1
