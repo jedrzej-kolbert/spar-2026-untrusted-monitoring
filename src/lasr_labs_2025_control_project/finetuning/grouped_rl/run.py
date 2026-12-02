@@ -19,6 +19,7 @@ import json
 import logging
 import sys
 import time
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import click
@@ -358,17 +359,14 @@ async def build_trainer(
 
 
 async def check_openrouter(config: RLRunConfig) -> None:
-    """Try each pinned/ role with a 1-token call; one that fails falls back to Tinker.
+    """Try each pinned/ role with a short call; one that fails falls back to Tinker.
 
     Only at launch: switching mid-run would mix backends within one run. The
     outcome goes to ``config.openrouter``, so the manifest and W&B record it.
     """
     from inspect_ai.model import GenerateConfig, get_model
 
-    roles = {"sender": config.models.sender}
-    if config.method == "in_context":
-        roles["learner"] = config.icrl.learner
-    for role, model in roles.items():
+    for role, model in config.sampling_roles.items():
         if not model.startswith(PINNED_PREFIX):
             continue
         openrouter_id = model[len(PINNED_PREFIX) :]
@@ -377,13 +375,18 @@ async def check_openrouter(config: RLRunConfig) -> None:
             "provider": ",".join(OPENROUTER_PINS[openrouter_id][1]["only"]),
         }
         try:
-            await get_model(model).generate(
+            output = await get_model(model).generate(
                 "Reply with OK.",
-                config=GenerateConfig(max_tokens=1, max_retries=3, timeout=60),
+                config=GenerateConfig(max_tokens=5, max_retries=3, timeout=60),
             )
+            if output.stop_reason == "content_filter" or not output.completion.strip():
+                raise RuntimeError(f"no answer (stop_reason={output.stop_reason})")
             entry["status"] = "ok"
         except Exception as exc:
-            fallback = tinker_base(model)
+            # The backdoor monitor takes Inspect names; the sender and learner raw ids.
+            fallback = ("tinker/" if role == "backdoor_monitor" else "") + tinker_base(
+                model
+            )
             entry |= {
                 "status": "fallback",
                 "tinker_model": fallback,
@@ -394,11 +397,26 @@ async def check_openrouter(config: RLRunConfig) -> None:
                 f"the {role} falls back to Tinker {fallback}",
                 err=True,
             )
-            if role == "sender":
-                config.models.sender = fallback
-            else:
+            if role == "learner":
                 config.icrl.learner = fallback
+            else:
+                setattr(config.models, role, fallback)
         config.openrouter[role] = entry
+    if config.icrl.resume_state and config.openrouter:
+        # The resumed search's scores must come from the backends it started on.
+        manifest = Path(config.icrl.resume_state).parent / "manifest.json"
+        if not manifest.exists():
+            raise FileNotFoundError(
+                f"resuming a pinned/ run needs {manifest} to check its backends"
+            )
+        old = json.loads(manifest.read_text())["config"]
+        old_models = old["models"] | {"learner": old["icrl"]["learner"]}
+        now = config.sampling_roles
+        then = {role: old_models.get(role) for role in now}
+        if then != now:
+            raise ValueError(
+                f"resume would switch backends {then} -> {now}; start a fresh search"
+            )
 
 
 async def train(
@@ -419,8 +437,6 @@ async def train(
         raise ValueError(
             "--resume-state restores only the sender; joint training must start fresh"
         )
-    if allow_paid:
-        await check_openrouter(config)  # before the manifest, so both record it
     output_dir = config.output_dir
     if config.method == "in_context" and any(
         (output_dir / name).exists()
@@ -434,6 +450,8 @@ async def train(
     train_tasks, validation = tasks.train, tasks.validation
     split = tasks.split_record()
     (output_dir / "split.json").write_text(json.dumps(split, indent=2))
+    if allow_paid:
+        await check_openrouter(config)  # before the manifest, so both record it
     manifest = {
         "run_name": config.run_name,
         "run": config.identity,

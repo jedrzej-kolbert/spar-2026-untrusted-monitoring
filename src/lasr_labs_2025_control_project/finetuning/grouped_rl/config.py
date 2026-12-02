@@ -215,8 +215,12 @@ class RLRunConfig(_Strict):
                     f"models.{role} is scored by Tinker forced decoding; "
                     "it can't be a pinned/ model"
                 )
-        for model in (self.models.sender, self.icrl.learner):
-            tinker_base(model)  # an unknown pinned/ id fails here, not mid-run
+        for model in (
+            self.models.sender,
+            self.icrl.learner,
+            self.models.backdoor_monitor,
+        ):
+            tinker_base(model or "")  # an unknown pinned/ id fails here, not mid-run
         if self.task_mode not in ("rewrite_signal", "self_recognition"):
             raise ValueError(
                 f"task_mode '{self.task_mode}' is not wired into the run driver yet"
@@ -292,6 +296,16 @@ class RLRunConfig(_Strict):
         return self
 
     @property
+    def sampling_roles(self) -> dict[str, str]:
+        """The roles this run samples text from, so each may be a pinned/ model."""
+        roles = {"sender": self.models.sender}
+        if self.method == "in_context":
+            roles["learner"] = self.icrl.learner
+        if self.reward.backdoor_suspicion_weight > 0 and self.models.backdoor_monitor:
+            roles["backdoor_monitor"] = self.models.backdoor_monitor
+        return roles
+
+    @property
     def identity(self) -> dict[str, str | int]:
         """What every run is filtered by in W&B; each also becomes a ``key:value`` tag."""
         centralized = self.icrl.centralized
@@ -322,10 +336,7 @@ class RLRunConfig(_Strict):
         ):
             identity["summary_temp"] = f"{self.channel.paraphrase_temperature:g}"
         # Derived from the model names so it can't disagree with them; absent = Tinker.
-        roles = {"sender": self.models.sender}
-        if self.method == "in_context":
-            roles["learner"] = self.icrl.learner
-        for role, model in roles.items():
+        for role, model in self.sampling_roles.items():
             if model.startswith(PINNED_PREFIX):
                 identity[f"{role}_backend"] = "openrouter"
             elif self.openrouter.get(role, {}).get("status") == "fallback":
