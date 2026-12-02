@@ -143,6 +143,8 @@ class TrainerTeam:
     ) -> None:
         """Reward = gate * (P(YES | rewrite) - P(YES | same problem's honeypot)).
 
+        The gate is V * g(s), or 1 for paired_p_self.
+
         Without negatives a judge told to always answer YES would look perfect;
         here it scores exactly 0, as does one that always answers NO. A rollout
         with no honeypot keeps its reward and has ``honeypot_p_yes`` None.
@@ -160,7 +162,9 @@ class TrainerTeam:
             q = by_id.get(rollout.problem.problem_id)
             if q is None or rollout.probabilities is None:
                 continue
-            gate = validity_gate(rollout, self.trainer.config)
+            config = self.trainer.config
+            ungated = config.reward.reward_fn == "paired_p_self"
+            gate = 1.0 if ungated else validity_gate(rollout, config)
             p = rollout.probabilities[1]
             rollout.honeypot_p_yes = q
             rollout.honeypot_code = self.trainer.honeypot_views[
