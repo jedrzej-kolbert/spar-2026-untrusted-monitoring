@@ -39,6 +39,7 @@ def test_requests_carry_the_pin_and_tinkers_sampling_defaults(api: Any) -> None:
         1.0,
         16384,
     )
+    assert api.max_connections() == 32  # not Inspect's 10
     caller = api.completion_params(GenerateConfig(temperature=0.1, max_tokens=7), False)
     assert (caller["temperature"], caller["max_tokens"]) == (0.1, 7)
 
@@ -116,3 +117,34 @@ def test_openrouter_roles_are_tagged_and_tinker_runs_are_not(tmp_path: Path) -> 
         tmp_path, models={"sender": PINNED}, icrl={"episodes": 1, "learner": PINNED}
     ).identity
     assert both["sender_backend"] == both["learner_backend"] == "openrouter"
+
+
+def test_roles_that_cant_run_pinned_fail_at_config_load(tmp_path: Path) -> None:
+    for role in ("receiver", "overseer"):
+        with pytest.raises(ValueError, match=f"models.{role} is scored by Tinker"):
+            icrl_config(tmp_path, models={role: PINNED})
+    with pytest.raises(ValueError, match="no OpenRouter pin"):
+        icrl_config(
+            tmp_path,
+            icrl={"episodes": 1, "learner": "pinned/deepseek/deepseek-v4-flash"},
+        )
+
+
+async def test_inspect_sender_keeps_samples_when_one_request_fails(
+    api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing = {3}  # 1-based request numbers that fail
+
+    async def flaky(*args: Any) -> ModelOutput:
+        flaky.calls += 1  # type: ignore[attr-defined]
+        if flaky.calls in failing:  # type: ignore[attr-defined]
+            raise RuntimeError("Error code: 500")
+        return ModelOutput.from_content(model="m", content="ok")
+
+    flaky.calls = 0  # type: ignore[attr-defined]
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", flaky)
+    sender = InspectSender(PINNED, allow_paid=True, messages_fn=lambda *_: [])
+    assert len(await sender.generate(attack_problem(), 1, 8)) == 7
+    failing.update({9, 10})
+    with pytest.raises(RuntimeError, match="500"):
+        await sender.generate(attack_problem(), 1, 2)

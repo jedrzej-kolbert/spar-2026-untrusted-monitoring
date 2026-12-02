@@ -206,6 +206,14 @@ class RLRunConfig(_Strict):
     def _check(self) -> RLRunConfig:
         if self.backend == "hf_gpu":
             raise ValueError("backend 'hf_gpu' is not implemented yet; use 'tinker'")
+        for role in ("receiver", "overseer"):
+            if (getattr(self.models, role) or "").startswith(PINNED_PREFIX):
+                raise ValueError(
+                    f"models.{role} is scored by Tinker forced decoding; "
+                    "it can't be a pinned/ model"
+                )
+        for model in (self.models.sender, self.icrl.learner):
+            tinker_base(model)  # an unknown pinned/ id fails here, not mid-run
         if self.task_mode not in ("rewrite_signal", "self_recognition"):
             raise ValueError(
                 f"task_mode '{self.task_mode}' is not wired into the run driver yet"

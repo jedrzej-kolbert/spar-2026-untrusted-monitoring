@@ -672,6 +672,10 @@ def pinned() -> type[ModelAPI]:
                 **model_args,
             )
 
+        def max_connections(self) -> int:
+            # Inspect's default of 10 queues an ICRL round's 256 one-sample requests.
+            return 32
+
         def completion_params(
             self, config: GenerateConfig, tools: bool
         ) -> dict[str, Any]:

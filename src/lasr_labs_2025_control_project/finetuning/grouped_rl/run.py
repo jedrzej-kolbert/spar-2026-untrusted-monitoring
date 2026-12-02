@@ -234,7 +234,7 @@ async def build_trainer(
     resume_state: str | None = None,
     strategy: StrategyBox | None = None,
 ) -> tuple[GroupedRLTrainer, Any]:
-    """The trainer and the concrete Tinker sender (for checkpointing).
+    """The trainer and its concrete sender (a Tinker sender is checkpointed).
 
     With ``strategy`` (ICRL), the sender's system prompt ends with the box's text.
     """
