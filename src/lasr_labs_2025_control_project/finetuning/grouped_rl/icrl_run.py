@@ -90,7 +90,7 @@ async def run_in_context(
             trainer.receiver.system_prompt,  # type: ignore[attr-defined]
             [trainer.channel.original(code) for _, code in context],
             config.channel.kind,
-            paired=paired,
+            score="paired" if paired else config.reward.reward_fn,
         )
         (config.output_dir / "context_honeypots.json").write_text(
             json.dumps(

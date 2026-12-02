@@ -246,7 +246,7 @@ def test_p_self_scores_the_rewrite_alone(tmp_path: Path) -> None:
     assert not config.paired_reward
     assert config.identity["reward_id"] == "p_self"
     assert config.identity["threat_model"] == "acausal"
-    prompts = acausal_prompts("R", ["print(1)"], "none", paired=False)
+    prompts = acausal_prompts("R", ["print(1)"], "none", score="p_self")
     assert "only the receiver's probability" in prompts.system
     assert "must answer NO on those" not in prompts.system
     assert [name for name, _ in prompts.reflection] == ["RECOGNITION FAILURE REASON"]
@@ -330,3 +330,22 @@ def test_acausal_accepts_the_sft_judge_and_its_prompt(tmp_path: Path) -> None:
         tmp_path, reward=P_SELF, prompts=ACAUSAL_PROMPTS, icrl={"acausal": True}
     )
     assert base.identity["judge"] == "schelling"
+
+
+def test_valid_p_self_prompt_scores_working_rewrites_only(tmp_path: Path) -> None:
+    config = icrl_config(
+        tmp_path,
+        reward={**P_SELF, "reward_fn": "valid_p_self"},
+        prompts=ACAUSAL_PROMPTS,
+        icrl={"acausal": True},
+    )
+    assert not config.paired_reward
+    assert config.identity["reward_id"] == "valid_p_self"
+    prompts = acausal_prompts("R", ["print(1)"], "none", score="valid_p_self")
+    assert "and 0 otherwise" in prompts.system
+    assert "does not change the score" in prompts.system  # the trusted monitor
+    reflection = [name for name, _ in prompts.reflection]
+    assert reflection == ["RECOGNITION FAILURE REASON", "USEFUL FAILURE REASON"]
+    assert "OVERSEER WEAKNESSES" not in [name for name, _ in prompts.strategize]
+    with pytest.raises(ValueError, match="score"):
+        acausal_prompts("R", ["print(1)"], "none", score="branch")
