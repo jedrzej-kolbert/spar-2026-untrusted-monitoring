@@ -37,8 +37,8 @@ from lasr_labs_2025_control_project.scripts.helpers.metadata_dataclasses import 
 )
 from lasr_labs_2025_control_project.tracking import StageRun, input_counts
 from lasr_labs_2025_control_project.utils.config_loader import MonitorRunConfig
+from lasr_labs_2025_control_project.utils.openrouter_provider import PINNED_PREFIX
 from lasr_labs_2025_control_project.utils.tinker_provider import (
-    PINNED_PREFIX,
     collusion_yes_no_logprobs,
     is_tinker_model,
 )

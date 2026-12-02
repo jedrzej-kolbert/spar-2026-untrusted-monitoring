@@ -12,7 +12,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from lasr_labs_2025_control_project.utils.tinker_provider import (
+from lasr_labs_2025_control_project.utils.openrouter_provider import (
     PINNED_PREFIX,
     tinker_base,
 )

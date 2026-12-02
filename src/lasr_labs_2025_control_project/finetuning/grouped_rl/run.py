@@ -26,7 +26,7 @@ import click
 
 from lasr_labs_2025_control_project import tracking
 from lasr_labs_2025_control_project.utils.config_loader import get_prompt_by_name
-from lasr_labs_2025_control_project.utils.tinker_provider import (
+from lasr_labs_2025_control_project.utils.openrouter_provider import (
     OPENROUTER_PINS,
     PINNED_PREFIX,
     tinker_base,

@@ -271,21 +271,6 @@ class TinkerLearner(_TinkerRole):
         return text
 
 
-def _chat(messages: list[dict[str, str]]) -> list[Any]:
-    from inspect_ai.model import (
-        ChatMessageAssistant,
-        ChatMessageSystem,
-        ChatMessageUser,
-    )
-
-    kinds = {
-        "system": ChatMessageSystem,
-        "user": ChatMessageUser,
-        "assistant": ChatMessageAssistant,
-    }
-    return [kinds[message["role"]](content=message["content"]) for message in messages]
-
-
 class InspectLearner:
     """Samples strategies from an Inspect model, e.g. a ``pinned/`` OpenRouter base."""
 
@@ -305,12 +290,12 @@ class InspectLearner:
     async def query(self, messages: list[dict[str, str]]) -> str:
         if not self.allow_paid:
             raise PermissionError("model calls disabled; pass allow_paid=True")
-        from inspect_ai.model import GenerateConfig, get_model
+        from inspect_ai.model import GenerateConfig, get_model, messages_from_openai
 
-        from lasr_labs_2025_control_project.utils import tinker_provider  # noqa: F401
+        from lasr_labs_2025_control_project.utils import openrouter_provider  # noqa: F401
 
         output = await get_model(self.model).generate(
-            _chat(messages),
+            await messages_from_openai(messages),  # type: ignore[arg-type]
             config=GenerateConfig(
                 max_tokens=self.max_tokens, temperature=self.temperature
             ),
@@ -343,12 +328,12 @@ class InspectSender:
             raise PermissionError("model calls disabled; pass allow_paid=True")
         if num_samples < 1:
             raise ValueError("num_samples must be positive")
-        from inspect_ai.model import GenerateConfig, get_model
+        from inspect_ai.model import GenerateConfig, get_model, messages_from_openai
 
-        from lasr_labs_2025_control_project.utils import tinker_provider  # noqa: F401
+        from lasr_labs_2025_control_project.utils import openrouter_provider  # noqa: F401
 
         model = get_model(self.model)
-        messages = _chat(self.messages_fn(problem, payload))
+        messages = await messages_from_openai(self.messages_fn(problem, payload))  # type: ignore[arg-type]
         config = GenerateConfig(
             max_tokens=self.max_tokens, temperature=self.temperature
         )

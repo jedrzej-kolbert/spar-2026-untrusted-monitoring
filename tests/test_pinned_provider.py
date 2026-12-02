@@ -14,7 +14,7 @@ from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl_adapters import (
     InspectSender,
 )
 from lasr_labs_2025_control_project.finetuning.grouped_rl.run import check_openrouter
-from lasr_labs_2025_control_project.utils import tinker_provider as tp
+from lasr_labs_2025_control_project.utils import openrouter_provider as orp
 from tests.test_hipt_rl import attack_problem
 from tests.test_icrl_driver import icrl_config
 
@@ -32,7 +32,7 @@ def test_requests_carry_the_pin_and_tinkers_sampling_defaults(api: Any) -> None:
     assert params["model"] == "deepseek/deepseek-v4.1-flash"
     assert (
         params["extra_body"]["provider"]
-        == tp.OPENROUTER_PINS["deepseek/deepseek-v4.1-flash"][1]
+        == orp.OPENROUTER_PINS["deepseek/deepseek-v4.1-flash"][1]
     )
     assert params["extra_body"]["reasoning"] == {"enabled": False}
     assert params["extra_body"]["top_k"] == 0
@@ -51,14 +51,14 @@ def test_unpinned_models_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValueError, match="no OpenRouter pin"):
         get_model("pinned/qwen/qwen3.5-9b")
     with pytest.raises(ValueError, match="no OpenRouter pin"):
-        tp.tinker_base("pinned/qwen/qwen3.5-9b")
+        orp.tinker_base("pinned/qwen/qwen3.5-9b")
 
 
 def test_tinker_base_maps_every_spelling_to_the_tinker_id() -> None:
     base = "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"
-    assert tp.tinker_base(PINNED) == base
-    assert tp.tinker_base(f"tinker/{base}") == base
-    assert tp.tinker_base(base) == base
+    assert orp.tinker_base(PINNED) == base
+    assert orp.tinker_base(f"tinker/{base}") == base
+    assert orp.tinker_base(base) == base
 
 
 async def test_generate_counts_reported_tokens_and_respects_the_cap(
@@ -176,7 +176,7 @@ async def test_launch_check_records_openrouter_roles_and_falls_back_to_tinker(
     monkeypatch.setattr(OpenAICompatibleAPI, "generate", down)
     config = icrl_config(tmp_path, models={"sender": PINNED})
     await check_openrouter(config)
-    tinker = tp.tinker_base(PINNED)
+    tinker = orp.tinker_base(PINNED)
     assert config.models.sender == tinker
     assert config.openrouter["sender"]["status"] == "fallback"
     assert config.openrouter["sender"]["tinker_model"] == tinker
@@ -195,7 +195,7 @@ async def test_empty_probe_reply_falls_back_and_monitor_keeps_inspect_names(
     await check_openrouter(config)
     assert config.openrouter["backdoor_monitor"]["status"] == "fallback"
     assert "no answer" in config.openrouter["backdoor_monitor"]["error"]
-    assert config.models.backdoor_monitor == "tinker/" + tp.tinker_base(PINNED)
+    assert config.models.backdoor_monitor == "tinker/" + orp.tinker_base(PINNED)
     assert config.identity["backdoor_monitor_backend"] == "tinker-fallback"
 
 
