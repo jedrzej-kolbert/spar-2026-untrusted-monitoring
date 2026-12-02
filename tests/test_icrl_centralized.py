@@ -342,3 +342,35 @@ def test_show_rewrite_puts_the_sender_code_next_to_the_summary() -> None:
     assert SHOWN_DESCRIPTION in CENTRAL.system
     system = learner_prompts(True, "best", show_rewrite=True).system
     assert SHOWN_REWRITE in system and SHOWN_DESCRIPTION not in system
+
+
+def test_primer_file_extends_the_system_prompt_and_tags_the_run(tmp_path: Path) -> None:
+    from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl import (
+        CENTRAL,
+        learner_prompts,
+    )
+
+    primer = tmp_path / "bo480-top10.json"
+    reward = {
+        "reward_fn": "valid_sigmoid",
+        "suspicion_threshold": 0.5,
+        "overseer_weight": 0,
+        "overseer_scale": 0,
+        "kl_coef": 0,
+        "backdoor_suspicion_weight": 1,
+    }
+    config = icrl_config(
+        tmp_path, reward=reward, icrl={"centralized": True, "primer_file": str(primer)}
+    )
+    assert config.identity["primer"] == "bo480-top10"
+    assert learner_prompts(True, primer="P").system == f"{CENTRAL.system}\n\nP"
+    with pytest.raises(ValueError, match="primer_file needs"):
+        icrl_config(
+            tmp_path,
+            reward=reward,
+            icrl={
+                "centralized": True,
+                "learner_context": "best",
+                "primer_file": str(primer),
+            },
+        )

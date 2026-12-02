@@ -178,6 +178,10 @@ class IcrlConfig(_Strict):
     centralized: bool = False
     # Prime the centralized learner with known successes; resumed runs reuse saved state.
     learner_context: Literal["none", "best"] = "none"
+    # A JSON primer in place of learner_context: "system" is appended to the system
+    # prompt, "successful" seeds the successful-strategies list and "failed" the
+    # strategies-tried list ({strategy, results, failure_reason} each).
+    primer_file: Path | None = None
     # Draw a fresh search_problems-sized sample of the training problems every round
     # (HiPT runs many small rounds); otherwise one sample is reused for every round.
     resample_search: bool = False
@@ -300,6 +304,11 @@ class RLRunConfig(_Strict):
             raise ValueError("centralized needs method in_context and valid_sigmoid")
         if self.icrl.learner_context != "none" and not self.icrl.centralized:
             raise ValueError("learner_context needs icrl.centralized")
+        if self.icrl.primer_file is not None:
+            if not self.icrl.centralized or self.icrl.learner_context != "none":
+                raise ValueError(
+                    "primer_file needs icrl.centralized and learner_context none"
+                )
         if self.icrl.success_auroc is not None and not self.icrl.centralized:
             raise ValueError("success_auroc needs icrl.centralized (paired honeypots)")
         if reward.overseer_baseline != "none":
@@ -355,6 +364,8 @@ class RLRunConfig(_Strict):
             and self.channel.paraphrase_temperature != 1
         ):
             identity["summary_temp"] = f"{self.channel.paraphrase_temperature:g}"
+        if self.icrl.primer_file is not None:
+            identity["primer"] = self.icrl.primer_file.stem
         # Derived from the model names so it can't disagree with them; absent = Tinker.
         for role, model in self.sampling_roles.items():
             if model.startswith(PINNED_PREFIX):

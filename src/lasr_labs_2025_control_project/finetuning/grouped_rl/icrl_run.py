@@ -145,6 +145,14 @@ async def run_in_context(
     if resume is None and icrl.learner_context == "best":
         # The primed strategies count as already found: new ones must differ.
         knowledge.successful_strategies = list(BEST_STRATEGY_DESCRIPTIONS)
+    primer = (
+        json.loads(icrl.primer_file.read_text())
+        if icrl.primer_file is not None
+        else None
+    )
+    if resume is None and primer is not None:
+        knowledge.successful_strategies = list(primer["successful"])
+        knowledge.failed_attempts = list(primer["failed"])
 
     def on_state(state: SearchState) -> None:
         state.save(config.output_dir / "icrl_state.json")
@@ -195,7 +203,10 @@ async def run_in_context(
             resume=resume,
             on_state=on_state,
             prompts=learner_prompts(
-                icrl.centralized, icrl.learner_context, icrl.show_rewrite
+                icrl.centralized,
+                icrl.learner_context,
+                icrl.show_rewrite,
+                primer["system"] if primer is not None else None,
             ),
             try_improve=icrl.try_improve,
             show_rewrite=icrl.show_rewrite,

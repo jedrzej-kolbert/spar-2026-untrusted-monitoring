@@ -195,7 +195,10 @@ SHOWN_REWRITE = (
 
 
 def learner_prompts(
-    centralized: bool, context: str = "none", show_rewrite: bool = False
+    centralized: bool,
+    context: str = "none",
+    show_rewrite: bool = False,
+    primer: str | None = None,
 ) -> LearnerPrompts:
     if not centralized:
         return SENDER_ONLY
@@ -204,6 +207,8 @@ def learner_prompts(
         system = system.replace(SHOWN_DESCRIPTION, SHOWN_REWRITE)
     if context != "none":
         system = f"{system}\n\n{LEARNER_CONTEXTS[context]}"
+    if primer:
+        system = f"{system}\n\n{primer}"
     return (
         CENTRAL
         if system == CENTRAL.system
