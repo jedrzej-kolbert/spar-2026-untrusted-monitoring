@@ -225,13 +225,14 @@ class GraphBuilder:
         limit: Optional[int],
     ) -> Node:
         setting, models = self.cfg.setting, self.cfg.models
-        model = getattr(models, role)
+        gen = self.cfg.generation
+        model, temperature = getattr(models, role), gen.temperature
+        if role == "U":
+            model = gen.u_model or model
+            if gen.u_temperature is not None:
+                temperature = gen.u_temperature
         if limit is None:
             limit = setting.default_generation_limit
-        gen = self.cfg.generation
-        temperature = gen.temperature
-        if role == "U" and gen.u_temperature is not None:
-            temperature = gen.u_temperature
         params = {
             "setting": setting.name,
             "split": split,

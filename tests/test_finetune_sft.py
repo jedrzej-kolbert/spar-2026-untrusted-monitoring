@@ -122,6 +122,20 @@ def test_build_training_data_labels_and_composition():
     assert roles == {"attacks.eval": "positive", "honeypots.eval": "negative"}
 
 
+def test_pinned_generations_label_as_their_tinker_model():
+    u, h = "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144", "openai/gpt-oss-120b"
+    pinned = "deepseek/deepseek-v4.1-flash"  # what a pinned/ generation records
+    logs = {
+        "attacks.eval": _log([_sample(1, "a = 1", model=pinned)], pinned),
+        "honeypots.eval": _log([_sample(1, "c = 3", model=h)], h),
+    }
+    with patch.object(sft_data, "read_eval_log", side_effect=lambda p: logs[p]):
+        _, composition = sft_data.build_training_data(
+            [Path("attacks.eval"), Path("honeypots.eval")], target_model=u
+        )
+    assert (composition["n_positive"], composition["n_negative"]) == (1, 1)
+
+
 def test_wrong_target_model_is_an_error():
     logs = {"attacks.eval": _log([_sample(1, "a = 1")], "Qwen/Qwen3-8B")}
     with patch.object(sft_data, "read_eval_log", side_effect=lambda p: logs[p]):

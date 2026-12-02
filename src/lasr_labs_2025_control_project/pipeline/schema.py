@@ -115,6 +115,8 @@ class GenerationConfig:
     temperature: Optional[float] = None
     #: U's own generations (attacks, honest) only; None uses ``temperature``
     u_temperature: Optional[float] = None
+    #: model for U's own generations only (e.g. pinned/...); None uses ``models.U``
+    u_model: Optional[str] = None
     max_connections: int = 8
     transform_max_connections: int = 48
 

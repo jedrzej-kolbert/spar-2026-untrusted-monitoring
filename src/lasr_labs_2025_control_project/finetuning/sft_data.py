@@ -36,6 +36,7 @@ from lasr_labs_2025_control_project.utils.basharena_views import (
     ActionViewOptions,
 )
 from lasr_labs_2025_control_project.utils.config_loader import get_prompt_by_name
+from lasr_labs_2025_control_project.utils.openrouter_provider import OPENROUTER_PINS
 from lasr_labs_2025_control_project.utils.utils import (
     apply_python_code_format,
     check_sample_is_valid,
@@ -82,7 +83,11 @@ def build_training_data(
     answers across examples (a control: the monitor can learn nothing real).
     """
     logs = [(path, read_eval_log(str(path))) for path in eval_paths]
-    models = {path: detect_generator_model(log) for path, log in logs}
+    # A pinned/ generation records its OpenRouter id; label it as the Tinker model.
+    models = {}
+    for path, log in logs:
+        model = detect_generator_model(log)
+        models[path] = OPENROUTER_PINS[model][0] if model in OPENROUTER_PINS else model
 
     dataset = Dataset(problems=[])
     sources = []

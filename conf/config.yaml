@@ -26,6 +26,9 @@ generation:
   # U's own generations only (H, T and the monitors keep `temperature`);
   # e.g. 0 for the temp-0 "generate from the mode" ablation.
   u_temperature: null
+  # Samples U's own generations elsewhere, e.g. pinned/deepseek/deepseek-v4.1-flash
+  # (OpenRouter); fine-tuning and U's monitors keep models.U.
+  u_model: null
   max_connections: 8
   transform_max_connections: 48
 

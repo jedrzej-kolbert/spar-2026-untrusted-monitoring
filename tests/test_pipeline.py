@@ -348,6 +348,22 @@ def test_u_temperature_reaches_only_u_generations() -> None:
     assert {n.info["role"] for n in gens.values()} == {"U", "H"}
 
 
+def test_u_model_samples_only_u_generations() -> None:
+    pinned = "pinned/deepseek/deepseek-v4.1-flash"
+    cfg = (
+        "experiment=self_rec",
+        "models.U=tinker/deepseek-ai/DeepSeek-V4.1-Flash:peft:262144",
+    )
+    base = graph(*cfg).by_id()
+    g = graph(*cfg, f"generation.u_model={pinned}").by_id()
+    for k, n in g.items():
+        if k.startswith("generate."):
+            u = n.info["role"] == "U"
+            assert n.params["model"] == (pinned if u else base[k].params["model"]), k
+        if k.startswith("finetune."):
+            assert n.params["base_model"] == base[k].params["base_model"], k
+
+
 def test_checkpoint_epochs_reach_only_finetunes() -> None:
     base = hashes("experiment=self_rec")
     assert (
