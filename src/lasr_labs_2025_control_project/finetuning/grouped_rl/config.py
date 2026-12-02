@@ -201,6 +201,9 @@ class RLRunConfig(_Strict):
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     checkpoints: CheckpointConfig = Field(default_factory=CheckpointConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    # Set at launch by run.check_openrouter, not in YAML: per pinned/ role, the
+    # OpenRouter model, endpoint and status ("ok", or "fallback" to Tinker).
+    openrouter: dict[str, dict[str, str]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self) -> RLRunConfig:
@@ -325,6 +328,8 @@ class RLRunConfig(_Strict):
         for role, model in roles.items():
             if model.startswith(PINNED_PREFIX):
                 identity[f"{role}_backend"] = "openrouter"
+            elif self.openrouter.get(role, {}).get("status") == "fallback":
+                identity[f"{role}_backend"] = "tinker-fallback"
         if self.task_mode == "rewrite_signal":
             # The sender hides a signal the receiver was told about: causal collusion.
             settings = self.reward

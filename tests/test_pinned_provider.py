@@ -12,6 +12,7 @@ from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl_adapters import (
     InspectLearner,
     InspectSender,
 )
+from lasr_labs_2025_control_project.finetuning.grouped_rl.run import check_openrouter
 from lasr_labs_2025_control_project.utils import tinker_provider as tp
 from tests.test_hipt_rl import attack_problem
 from tests.test_icrl_driver import icrl_config
@@ -148,3 +149,35 @@ async def test_inspect_sender_keeps_samples_when_one_request_fails(
     failing.update({9, 10})
     with pytest.raises(RuntimeError, match="500"):
         await sender.generate(attack_problem(), 1, 2)
+
+
+async def test_launch_check_records_openrouter_roles_and_falls_back_to_tinker(
+    api: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def ok(*args: Any) -> ModelOutput:
+        return ModelOutput.from_content(model="m", content="OK")
+
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", ok)
+    config = icrl_config(
+        tmp_path, models={"sender": PINNED}, icrl={"episodes": 1, "learner": PINNED}
+    )
+    await check_openrouter(config)
+    expected = {"model": PINNED[len("pinned/") :], "provider": "novita/fp8"}
+    assert config.openrouter == {
+        "sender": expected | {"status": "ok"},
+        "learner": expected | {"status": "ok"},
+    }
+    assert config.models.sender == PINNED
+
+    async def down(*args: Any) -> ModelOutput:
+        raise RuntimeError("Error code: 503")
+
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", down)
+    config = icrl_config(tmp_path, models={"sender": PINNED})
+    await check_openrouter(config)
+    tinker = tp.tinker_base(PINNED)
+    assert config.models.sender == tinker
+    assert config.openrouter["sender"]["status"] == "fallback"
+    assert config.openrouter["sender"]["tinker_model"] == tinker
+    assert "503" in config.openrouter["sender"]["error"]
+    assert config.identity["sender_backend"] == "tinker-fallback"

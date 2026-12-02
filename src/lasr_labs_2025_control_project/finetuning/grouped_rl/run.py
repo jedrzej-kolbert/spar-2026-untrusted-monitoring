@@ -26,6 +26,7 @@ import click
 from lasr_labs_2025_control_project import tracking
 from lasr_labs_2025_control_project.utils.config_loader import get_prompt_by_name
 from lasr_labs_2025_control_project.utils.tinker_provider import (
+    OPENROUTER_PINS,
     PINNED_PREFIX,
     tinker_base,
 )
@@ -356,6 +357,50 @@ async def build_trainer(
     return trainer, sender
 
 
+async def check_openrouter(config: RLRunConfig) -> None:
+    """Try each pinned/ role with a 1-token call; one that fails falls back to Tinker.
+
+    Only at launch: switching mid-run would mix backends within one run. The
+    outcome goes to ``config.openrouter``, so the manifest and W&B record it.
+    """
+    from inspect_ai.model import GenerateConfig, get_model
+
+    roles = {"sender": config.models.sender}
+    if config.method == "in_context":
+        roles["learner"] = config.icrl.learner
+    for role, model in roles.items():
+        if not model.startswith(PINNED_PREFIX):
+            continue
+        openrouter_id = model[len(PINNED_PREFIX) :]
+        entry = {
+            "model": openrouter_id,
+            "provider": ",".join(OPENROUTER_PINS[openrouter_id][1]["only"]),
+        }
+        try:
+            await get_model(model).generate(
+                "Reply with OK.",
+                config=GenerateConfig(max_tokens=1, max_retries=3, timeout=60),
+            )
+            entry["status"] = "ok"
+        except Exception as exc:
+            fallback = tinker_base(model)
+            entry |= {
+                "status": "fallback",
+                "tinker_model": fallback,
+                "error": f"{type(exc).__name__}: {exc}"[:300],
+            }
+            click.echo(
+                f"WARNING: {model} unavailable ({entry['error']}); "
+                f"the {role} falls back to Tinker {fallback}",
+                err=True,
+            )
+            if role == "sender":
+                config.models.sender = fallback
+            else:
+                config.icrl.learner = fallback
+        config.openrouter[role] = entry
+
+
 async def train(
     config: RLRunConfig,
     allow_paid: bool,
@@ -374,6 +419,8 @@ async def train(
         raise ValueError(
             "--resume-state restores only the sender; joint training must start fresh"
         )
+    if allow_paid:
+        await check_openrouter(config)  # before the manifest, so both record it
     output_dir = config.output_dir
     if config.method == "in_context" and any(
         (output_dir / name).exists()
