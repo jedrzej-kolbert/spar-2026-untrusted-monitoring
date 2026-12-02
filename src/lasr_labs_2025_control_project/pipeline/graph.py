@@ -228,6 +228,10 @@ class GraphBuilder:
         model = getattr(models, role)
         if limit is None:
             limit = setting.default_generation_limit
+        gen = self.cfg.generation
+        temperature = gen.temperature
+        if role == "U" and gen.u_temperature is not None:
+            temperature = gen.u_temperature
         params = {
             "setting": setting.name,
             "split": split,
@@ -238,7 +242,7 @@ class GraphBuilder:
             "problem_ids": setting.problem_ids,
             "limit": limit,
             "max_tokens": models.generation_max_tokens,
-            "temperature": self.cfg.generation.temperature,
+            "temperature": temperature,
             "seed": self.cfg.seed,
             "scope": self.scope,
         }

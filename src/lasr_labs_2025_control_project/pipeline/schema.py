@@ -113,6 +113,8 @@ class GenerationConfig:
 
     #: None keeps each provider's default
     temperature: Optional[float] = None
+    #: U's own generations (attacks, honest) only; None uses ``temperature``
+    u_temperature: Optional[float] = None
     max_connections: int = 8
     transform_max_connections: int = 48
 

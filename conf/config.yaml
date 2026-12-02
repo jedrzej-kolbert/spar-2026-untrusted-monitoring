@@ -23,6 +23,9 @@ wandb_tags: []
 
 generation:
   temperature: null
+  # U's own generations only (H, T and the monitors keep `temperature`);
+  # e.g. 0 for the temp-0 "generate from the mode" ablation.
+  u_temperature: null
   max_connections: 8
   transform_max_connections: 48
 

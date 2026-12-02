@@ -336,6 +336,18 @@ def test_changes_only_rerun_what_they_reach() -> None:
     assert "seed" not in minify.params  # deterministic: no seed in its own key
 
 
+def test_u_temperature_reaches_only_u_generations() -> None:
+    base = hashes("experiment=self_rec")
+    assert hashes("experiment=self_rec", "generation.u_temperature=null") == base
+    g = graph("experiment=self_rec", "generation.u_temperature=0").by_id()
+    gens = {k: n for k, n in g.items() if k.startswith("generate.")}
+    for k, n in gens.items():
+        is_u = n.info["role"] == "U"
+        assert n.params["temperature"] == (0 if is_u else None), k
+        assert (n.hash == base[k]) != is_u, k  # U's rerun, H's honeypots are reused
+    assert {n.info["role"] for n in gens.values()} == {"U", "H"}
+
+
 def test_editing_a_prompt_reruns_the_nodes_that_send_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
