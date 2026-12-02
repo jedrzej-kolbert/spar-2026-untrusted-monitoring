@@ -502,8 +502,9 @@ async def run_icrl(
     if resume is not None:
         if knowledge is not None:
             raise ValueError("resume carries its own knowledge")
-        if episodes <= resume.completed:
-            raise ValueError("episodes must exceed the completed episodes")
+        # Equal resumes a finished search with no new rounds, e.g. to rerun validation.
+        if episodes < resume.completed:
+            raise ValueError("episodes must not be below the completed episodes")
         knowledge = resume.knowledge
     knowledge = knowledge if knowledge is not None else Knowledge()
     history = list(resume.history) if resume is not None else []

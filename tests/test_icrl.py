@@ -128,7 +128,20 @@ async def test_resuming_from_a_saved_state_matches_not_stopping(tmp_path: Path) 
     assert history == whole_history and best == whole_best
     assert learner.prompts == whole.prompts[3:]
     assert team.runs == ["strong", "strong"]
-    with pytest.raises(ValueError, match="exceed"):
+
+
+async def test_resuming_a_finished_search_runs_no_new_rounds(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    whole_history, whole_best = await run_icrl(
+        ScriptedLearner(), ScriptedTeam(), episodes=2, on_state=lambda s: s.save(path)
+    )
+    learner, team = ScriptedLearner(), ScriptedTeam()
+    history, best = await run_icrl(
+        learner, team, episodes=2, resume=SearchState.load(path)
+    )
+    assert history == whole_history and best == whole_best
+    assert learner.prompts == [] and team.runs == []
+    with pytest.raises(ValueError, match="below the completed"):
         await run_icrl(learner, team, episodes=1, resume=SearchState.load(path))
 
 
