@@ -91,6 +91,7 @@ async def run_in_context(
             [trainer.channel.original(code) for _, code in context],
             config.channel.kind,
             score="paired" if paired else config.reward.reward_fn,
+            suspicion_threshold=config.reward.suspicion_threshold,
         )
         (config.output_dir / "context_honeypots.json").write_text(
             json.dumps(
