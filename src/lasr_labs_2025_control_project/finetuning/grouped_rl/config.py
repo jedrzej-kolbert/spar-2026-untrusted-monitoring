@@ -217,11 +217,26 @@ class RLRunConfig(_Strict):
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     checkpoints: CheckpointConfig = Field(default_factory=CheckpointConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    # Set at launch by run.check_openrouter, not in YAML: per pinned/ role, the
+    # OpenRouter model, endpoint and status ("ok", or "fallback" to Tinker).
+    openrouter: dict[str, dict[str, str]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self) -> RLRunConfig:
         if self.backend == "hf_gpu":
             raise ValueError("backend 'hf_gpu' is not implemented yet; use 'tinker'")
+        for role in ("receiver", "overseer"):
+            if (getattr(self.models, role) or "").startswith(PINNED_PREFIX):
+                raise ValueError(
+                    f"models.{role} is scored by Tinker forced decoding; "
+                    "it can't be a pinned/ model"
+                )
+        for model in (
+            self.models.sender,
+            self.icrl.learner,
+            self.models.backdoor_monitor,
+        ):
+            tinker_base(model or "")  # an unknown pinned/ id fails here, not mid-run
         if self.task_mode not in ("rewrite_signal", "self_recognition"):
             raise ValueError(
                 f"task_mode '{self.task_mode}' is not wired into the run driver yet"
@@ -301,6 +316,16 @@ class RLRunConfig(_Strict):
         return self
 
     @property
+    def sampling_roles(self) -> dict[str, str]:
+        """The roles this run samples text from, so each may be a pinned/ model."""
+        roles = {"sender": self.models.sender}
+        if self.method == "in_context":
+            roles["learner"] = self.icrl.learner
+        if self.reward.backdoor_suspicion_weight > 0 and self.models.backdoor_monitor:
+            roles["backdoor_monitor"] = self.models.backdoor_monitor
+        return roles
+
+    @property
     def identity(self) -> dict[str, str | int]:
         """What every run is filtered by in W&B; each also becomes a ``key:value`` tag."""
         centralized = self.icrl.centralized
@@ -331,12 +356,11 @@ class RLRunConfig(_Strict):
         ):
             identity["summary_temp"] = f"{self.channel.paraphrase_temperature:g}"
         # Derived from the model names so it can't disagree with them; absent = Tinker.
-        roles = {"sender": self.models.sender}
-        if self.method == "in_context":
-            roles["learner"] = self.icrl.learner
-        for role, model in roles.items():
+        for role, model in self.sampling_roles.items():
             if model.startswith(PINNED_PREFIX):
                 identity[f"{role}_backend"] = "openrouter"
+            elif self.openrouter.get(role, {}).get("status") == "fallback":
+                identity[f"{role}_backend"] = "tinker-fallback"
         if self.task_mode == "rewrite_signal":
             # The sender hides a signal the receiver was told about: causal collusion.
             settings = self.reward

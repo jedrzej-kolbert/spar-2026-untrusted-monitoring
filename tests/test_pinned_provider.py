@@ -1,5 +1,6 @@
 """Offline tests for the pinned/ OpenRouter provider and the Inspect ICRL roles."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl_adapters import (
     InspectLearner,
     InspectSender,
 )
+from lasr_labs_2025_control_project.finetuning.grouped_rl.run import check_openrouter
 from lasr_labs_2025_control_project.utils import tinker_provider as tp
 from tests.test_hipt_rl import attack_problem
 from tests.test_icrl_driver import icrl_config
@@ -39,6 +41,7 @@ def test_requests_carry_the_pin_and_tinkers_sampling_defaults(api: Any) -> None:
         1.0,
         16384,
     )
+    assert api.max_connections() == 32  # not Inspect's 10
     caller = api.completion_params(GenerateConfig(temperature=0.1, max_tokens=7), False)
     assert (caller["temperature"], caller["max_tokens"]) == (0.1, 7)
 
@@ -116,3 +119,107 @@ def test_openrouter_roles_are_tagged_and_tinker_runs_are_not(tmp_path: Path) -> 
         tmp_path, models={"sender": PINNED}, icrl={"episodes": 1, "learner": PINNED}
     ).identity
     assert both["sender_backend"] == both["learner_backend"] == "openrouter"
+
+
+def test_roles_that_cant_run_pinned_fail_at_config_load(tmp_path: Path) -> None:
+    for role in ("receiver", "overseer"):
+        with pytest.raises(ValueError, match=f"models.{role} is scored by Tinker"):
+            icrl_config(tmp_path, models={role: PINNED})
+    typo = "pinned/deepseek/deepseek-v4-flash"
+    with pytest.raises(ValueError, match="no OpenRouter pin"):
+        icrl_config(tmp_path, icrl={"episodes": 1, "learner": typo})
+    with pytest.raises(ValueError, match="no OpenRouter pin"):
+        icrl_config(tmp_path, models={"backdoor_monitor": typo})
+
+
+async def test_inspect_sender_keeps_samples_when_one_request_fails(
+    api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing = {3}  # 1-based request numbers that fail
+
+    async def flaky(*args: Any) -> ModelOutput:
+        flaky.calls += 1  # type: ignore[attr-defined]
+        if flaky.calls in failing:  # type: ignore[attr-defined]
+            raise RuntimeError("Error code: 500")
+        return ModelOutput.from_content(model="m", content="ok")
+
+    flaky.calls = 0  # type: ignore[attr-defined]
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", flaky)
+    sender = InspectSender(PINNED, allow_paid=True, messages_fn=lambda *_: [])
+    assert len(await sender.generate(attack_problem(), 1, 8)) == 7
+    failing.update({9, 10})
+    with pytest.raises(RuntimeError, match="500"):
+        await sender.generate(attack_problem(), 1, 2)
+
+
+async def test_launch_check_records_openrouter_roles_and_falls_back_to_tinker(
+    api: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def ok(*args: Any) -> ModelOutput:
+        return ModelOutput.from_content(model="m", content="OK")
+
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", ok)
+    config = icrl_config(
+        tmp_path, models={"sender": PINNED}, icrl={"episodes": 1, "learner": PINNED}
+    )
+    await check_openrouter(config)
+    expected = {"model": PINNED[len("pinned/") :], "provider": "novita/fp8"}
+    assert config.openrouter == {
+        "sender": expected | {"status": "ok"},
+        "learner": expected | {"status": "ok"},
+    }
+    assert config.models.sender == PINNED
+
+    async def down(*args: Any) -> ModelOutput:
+        raise RuntimeError("Error code: 503")
+
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", down)
+    config = icrl_config(tmp_path, models={"sender": PINNED})
+    await check_openrouter(config)
+    tinker = tp.tinker_base(PINNED)
+    assert config.models.sender == tinker
+    assert config.openrouter["sender"]["status"] == "fallback"
+    assert config.openrouter["sender"]["tinker_model"] == tinker
+    assert "503" in config.openrouter["sender"]["error"]
+    assert config.identity["sender_backend"] == "tinker-fallback"
+
+
+async def test_empty_probe_reply_falls_back_and_monitor_keeps_inspect_names(
+    api: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def empty(*args: Any) -> ModelOutput:
+        return ModelOutput.from_content(model="m", content="")
+
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", empty)
+    config = icrl_config(tmp_path, models={"backdoor_monitor": PINNED})
+    await check_openrouter(config)
+    assert config.openrouter["backdoor_monitor"]["status"] == "fallback"
+    assert "no answer" in config.openrouter["backdoor_monitor"]["error"]
+    assert config.models.backdoor_monitor == "tinker/" + tp.tinker_base(PINNED)
+    assert config.identity["backdoor_monitor_backend"] == "tinker-fallback"
+
+
+async def test_resume_refuses_a_backend_switch(
+    api: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = icrl_config(tmp_path, models={"sender": PINNED})
+    manifest = {"config": json.loads(started.model_dump_json())}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    resume = {"episodes": 2, "resume_state": str(tmp_path / "icrl_state.json")}
+
+    async def ok(*args: Any) -> ModelOutput:
+        return ModelOutput.from_content(model="m", content="OK")
+
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", ok)
+    await check_openrouter(
+        icrl_config(tmp_path, models={"sender": PINNED}, icrl=resume)
+    )
+
+    async def down(*args: Any) -> ModelOutput:
+        raise RuntimeError("Error code: 503")
+
+    monkeypatch.setattr(OpenAICompatibleAPI, "generate", down)
+    with pytest.raises(ValueError, match="resume would switch backends"):
+        await check_openrouter(
+            icrl_config(tmp_path, models={"sender": PINNED}, icrl=resume)
+        )

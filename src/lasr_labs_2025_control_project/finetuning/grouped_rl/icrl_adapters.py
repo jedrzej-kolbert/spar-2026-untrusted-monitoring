@@ -369,9 +369,14 @@ class InspectSender:
             max_tokens=self.max_tokens, temperature=self.temperature
         )
         # One request per sample: OpenRouter endpoints don't reliably support n > 1.
-        outputs = await asyncio.gather(
-            *(model.generate(messages, config=config) for _ in range(num_samples))
+        results = await asyncio.gather(
+            *(model.generate(messages, config=config) for _ in range(num_samples)),
+            return_exceptions=True,
         )
+        # Keep the paid-for samples; core logs "requested n, got m" for the rest.
+        outputs = [r for r in results if not isinstance(r, BaseException)]
+        if not outputs:
+            raise next(r for r in results if isinstance(r, BaseException))
         return [
             GeneratedSolution(
                 text=output.completion,
