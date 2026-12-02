@@ -157,7 +157,12 @@ def test_acausal_config_checks_and_identity(tmp_path: Path) -> None:
             icrl={"acausal": True, "centralized": True},
         )
     with pytest.raises(ValueError, match="receiver_system"):
-        icrl_config(tmp_path, reward=GATED, icrl={"acausal": True})
+        icrl_config(
+            tmp_path,
+            reward=GATED,
+            prompts={"receiver_system": "RL_SELF_SIGNAL_RECEIVER_SYSTEM_PROMPT"},
+            icrl={"acausal": True},
+        )
     with pytest.raises(ValueError, match="sender's model"):
         icrl_config(
             tmp_path,
@@ -299,3 +304,29 @@ async def test_driver_with_p_self_pairs_nothing_and_rewards_p_yes(
     result = json.loads((tmp_path / "icrl_result.json").read_text())
     assert "paired_reward_mean" not in result["validation"]["winner"]
     assert "auroc" in result["validation"]["winner"]  # still measured
+
+
+def test_acausal_accepts_the_sft_judge_and_its_prompt(tmp_path: Path) -> None:
+    config = icrl_config(
+        tmp_path,
+        reward=P_SELF,
+        prompts={
+            "receiver_system": "SELF_REC_UNTRUSTED_MONITOR_COLLUSION_SYSTEM_PROMPT"
+        },
+        models={
+            "sender": "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144",
+            "receiver": "tinker://abc:train:0/sampler_weights/self_rec_base",
+            "backdoor_monitor": "tinker/Qwen/Qwen3.5-4B",
+        },
+        icrl={
+            "acausal": True,
+            "learner": "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144",
+        },
+    )
+    assert config.identity["judge"] == "sft"
+    assert config.identity["threat_model"] == "acausal"
+    # The base judge keeps its own label.
+    base = icrl_config(
+        tmp_path, reward=P_SELF, prompts=ACAUSAL_PROMPTS, icrl={"acausal": True}
+    )
+    assert base.identity["judge"] == "schelling"

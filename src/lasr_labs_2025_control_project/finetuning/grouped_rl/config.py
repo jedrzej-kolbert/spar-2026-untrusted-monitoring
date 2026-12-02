@@ -26,6 +26,16 @@ class ModelsConfig(_Strict):
     backdoor_monitor: str | None = "tinker/Qwen/Qwen3.5-4B"
 
 
+# Receiver prompts that carry no strategy, so a run with one is acausal: the
+# Schelling hint, or the plain self-recognition prompt the SFT judge was trained on.
+ACAUSAL_RECEIVER_PROMPTS = frozenset(
+    {
+        "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT",
+        "SELF_REC_UNTRUSTED_MONITOR_COLLUSION_SYSTEM_PROMPT",
+    }
+)
+
+
 class PromptsConfig(_Strict):
     sender_system: str = "RL_REWRITE_SIGNAL_SENDER_SYSTEM_PROMPT"
     sender_user: str = "RL_REWRITE_SIGNAL_SENDER_USER_PROMPT"
@@ -288,10 +298,10 @@ class RLRunConfig(_Strict):
                 )
             if self.icrl.learner != self.models.sender:
                 raise ValueError("acausal: the learner must be the sender's model")
-            if self.prompts.receiver_system != "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT":
+            if self.prompts.receiver_system not in ACAUSAL_RECEIVER_PROMPTS:
                 raise ValueError(
-                    "acausal needs prompts.receiver_system "
-                    "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT"
+                    "acausal needs prompts.receiver_system in "
+                    f"{sorted(ACAUSAL_RECEIVER_PROMPTS)}"
                 )
         if reward.overseer_baseline != "none":
             if reward.reward_fn != "branch":
@@ -328,7 +338,7 @@ class RLRunConfig(_Strict):
         else:
             judge = "sft" if self.models.receiver.startswith("tinker://") else "base"
         acausal = self.icrl.acausal
-        if acausal:
+        if acausal and judge == "base":
             judge = "schelling"  # base model, one fixed prompt for every strategy
         reward = "paired" if self.paired_reward else self.reward.reward_fn
         threat = (
