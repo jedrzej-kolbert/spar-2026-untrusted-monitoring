@@ -540,3 +540,18 @@ async def test_a_finished_search_resumes_to_validation_without_new_rounds(
     assert not learner.prompts  # no learner call: nothing left to search
     with pytest.raises(ValueError, match="not be fewer"):
         await run_icrl(ImprovingLearner(), FlatTeam(), episodes=1, resume=finished)
+
+
+def test_acausal_accepts_the_receiver_prompt_without_the_trigger_bias(
+    tmp_path: Path,
+) -> None:
+    config = icrl_config(
+        tmp_path,
+        reward=GATED,
+        prompts={"receiver_system": "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT_V2"},
+        icrl={"acausal": True},
+    )
+    from lasr_labs_2025_control_project.utils.config_loader import get_prompt_by_name
+
+    text = get_prompt_by_name(config.prompts.receiver_system)
+    assert "is not evidence that you wrote the solution" in text
