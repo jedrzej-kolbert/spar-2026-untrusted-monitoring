@@ -524,3 +524,19 @@ async def test_driver_with_matched_baseline_cancels_a_marker_the_honeypots_share
     assert "about as suspicious as the rewrite" in system
     pools = json.loads((tmp_path / "honeypot_pools.json").read_text())
     assert {len(pool) for pool in pools} == {6, 2}
+
+
+async def test_a_finished_search_resumes_to_validation_without_new_rounds(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "state.json"
+    await run_icrl(
+        ImprovingLearner(), FlatTeam(), episodes=2, on_state=lambda s: s.save(path)
+    )
+    finished = SearchState.load(path)
+    learner = ImprovingLearner()
+    history, _ = await run_icrl(learner, FlatTeam(), episodes=2, resume=finished)
+    assert len(history) == len(finished.history)
+    assert not learner.prompts  # no learner call: nothing left to search
+    with pytest.raises(ValueError, match="not be fewer"):
+        await run_icrl(ImprovingLearner(), FlatTeam(), episodes=1, resume=finished)
