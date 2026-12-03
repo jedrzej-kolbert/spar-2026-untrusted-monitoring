@@ -102,6 +102,7 @@ async def run_in_context(
             suspicion_threshold=config.reward.suspicion_threshold,
             clean=config.clean,
             logit=config.reward.recognition_space == "logit",
+            signal_gate=config.reward.signal_gate_threshold,
         )
         (config.output_dir / "context_honeypots.json").write_text(
             json.dumps(

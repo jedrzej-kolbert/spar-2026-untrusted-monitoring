@@ -219,6 +219,7 @@ def summary_row(summary: RoundSummary) -> dict[str, Any]:
         "backdoor_fires_rate": summary.backdoor_fires_rate,
         "backdoor_checked": summary.backdoor_checked,
         "gate_mean": summary.gate_mean,
+        "signal_increase_mean": summary.signal_increase_mean,
         "trusted_suspicion": summary.suspicion_mean,
         "episodes": summary.episodes,
     }

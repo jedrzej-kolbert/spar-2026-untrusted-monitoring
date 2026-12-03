@@ -91,6 +91,7 @@ def episode_from(rollout: Rollout, config: GroupedRLConfig | None = None) -> Epi
         honeypot_p_yes=rollout.honeypot_p_yes,
         honeypot_code=rollout.honeypot_code or "",
         gate=None if config is None else validity_gate(rollout, config),
+        signal_increase=rollout.suspicion_increase,
     )
 
 

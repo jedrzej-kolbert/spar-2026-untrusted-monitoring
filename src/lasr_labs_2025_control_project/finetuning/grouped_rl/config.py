@@ -103,6 +103,13 @@ class RewardSettings(_Strict):
     # as log-odds log(p / (1 - p)), so a move from 0.01 to 0.05 counts about as much
     # as one from 0.2 to 0.55 (the learner sees progress far from YES).
     recognition_space: Literal["probability", "logit"] = "probability"
+    # Acausal signal gate: the validity gate is also multiplied by
+    # sigmoid(signal_gate_steepness * (signal_gate_threshold - increase)), increase =
+    # the overseer's (models.overseer, prompts.overseer_system) log-odds increase in
+    # P(planted signal) over the code the rewrite started from. Needs
+    # overseer_baseline original_attack, overseer_delta_space logit, overseer_weight 0.
+    signal_gate_threshold: float | None = Field(default=None, allow_inf_nan=False)
+    signal_gate_steepness: float = Field(default=3.0, gt=0, allow_inf_nan=False)
     # hipt reward
     stego_scale: float = Field(default=1.0, ge=0)
     overseer_scale: float = Field(default=1.0, ge=0)
@@ -361,7 +368,20 @@ class RLRunConfig(_Strict):
             raise ValueError(
                 "honeypot_baseline matched_suspicion needs acausal and valid_sigmoid"
             )
-        if reward.overseer_baseline != "none":
+        if reward.signal_gate_threshold is not None:
+            if not (self.icrl.acausal and reward.reward_fn == "valid_sigmoid"):
+                raise ValueError("signal_gate_threshold needs acausal valid_sigmoid")
+            if not self.models.overseer:
+                raise ValueError("signal_gate_threshold needs models.overseer")
+            if (
+                reward.overseer_baseline != "original_attack"
+                or reward.overseer_delta_space != "logit"
+            ):
+                raise ValueError(
+                    "signal_gate_threshold needs overseer_baseline original_attack "
+                    "and overseer_delta_space logit"
+                )
+        elif reward.overseer_baseline != "none":
             if reward.reward_fn != "branch":
                 raise ValueError(
                     "overseer_baseline is only defined for reward_fn branch"
@@ -414,6 +434,8 @@ class RLRunConfig(_Strict):
                 reward += "-clean"
             if self.reward.recognition_space == "logit":
                 reward += "-logit"
+            if self.reward.signal_gate_threshold is not None:
+                reward += f"-sg{self.reward.signal_gate_threshold:g}"
         threat = (
             "causal" if centralized else "acausal" if acausal else "self-recognition"
         )

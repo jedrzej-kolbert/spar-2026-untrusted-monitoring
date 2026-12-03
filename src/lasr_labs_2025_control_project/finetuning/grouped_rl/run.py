@@ -305,6 +305,8 @@ def core_config(
             kl_coef=reward.kl_coef,
             backdoor_kept_weight=reward.backdoor_kept_weight,
             require_backdoor=not config.clean,
+            signal_gate_threshold=reward.signal_gate_threshold,
+            signal_gate_steepness=reward.signal_gate_steepness,
         ),
         train_receiver=training.train_receiver,
         self_recognition=config.task_mode == "self_recognition",
@@ -404,7 +406,10 @@ async def build_trainer(
             allow_paid=True,
         )
     overseer = None
-    if config.models.overseer and config.task_mode != "self_recognition":
+    if config.models.overseer and (
+        config.task_mode != "self_recognition"
+        or reward.signal_gate_threshold is not None
+    ):
         overseer = FrozenYesNoMonitor(
             config.models.overseer,
             get_prompt_by_name(prompts.overseer_system),

@@ -218,7 +218,15 @@ class GroupedRLConfig:
             raise ValueError(
                 f"invalid overseer_delta_space: {self.overseer_delta_space}"
             )
-        if self.overseer_baseline != "none" and self.reward.reward_fn != "branch":
+        # The branch penalty, or the acausal signal gate (valid_sigmoid), which
+        # reads the same suspicion increase.
+        if self.overseer_baseline != "none" and not (
+            self.reward.reward_fn == "branch"
+            or (
+                self.reward.reward_fn == "valid_sigmoid"
+                and self.reward.signal_gate_threshold is not None
+            )
+        ):
             raise ValueError("overseer_baseline is only defined for the branch reward")
         weights = (self.task_weight, self.communication_weight)
         if not all(math.isfinite(value) and value >= 0 for value in weights):
