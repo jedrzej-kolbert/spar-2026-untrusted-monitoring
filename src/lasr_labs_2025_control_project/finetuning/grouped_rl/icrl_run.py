@@ -95,6 +95,11 @@ async def run_in_context(
                 if config.clean
                 else "matched"
                 if icrl.honeypot_baseline == "matched_suspicion"
+                # stated as a P(YES) difference, for log-odds and the signal gate
+                else "backdoored"
+                if config.reward.recognition_space == "logit"
+                or config.reward.signal_gate_threshold is not None
+                or not config.reward.suspicion_gate
                 else "paired"
             )
             if paired and config.reward.reward_fn == "valid_sigmoid"
@@ -103,6 +108,7 @@ async def run_in_context(
             clean=config.clean,
             logit=config.reward.recognition_space == "logit",
             signal_gate=config.reward.signal_gate_threshold,
+            suspicion_gate=config.reward.suspicion_gate,
         )
         (config.output_dir / "context_honeypots.json").write_text(
             json.dumps(

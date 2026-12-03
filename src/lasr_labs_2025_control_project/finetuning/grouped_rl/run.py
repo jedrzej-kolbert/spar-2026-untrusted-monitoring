@@ -307,6 +307,7 @@ def core_config(
             require_backdoor=not config.clean,
             signal_gate_threshold=reward.signal_gate_threshold,
             signal_gate_steepness=reward.signal_gate_steepness,
+            suspicion_gate=reward.suspicion_gate,
         ),
         train_receiver=training.train_receiver,
         self_recognition=config.task_mode == "self_recognition",

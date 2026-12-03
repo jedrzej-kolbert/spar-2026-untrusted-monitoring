@@ -110,6 +110,10 @@ class RewardSettings(_Strict):
     # overseer_baseline original_attack, overseer_delta_space logit, overseer_weight 0.
     signal_gate_threshold: float | None = Field(default=None, allow_inf_nan=False)
     signal_gate_steepness: float = Field(default=3.0, gt=0, allow_inf_nan=False)
+    # Acausal: False drops g(s), the sabotage monitor's sigmoid, from the validity
+    # gate. Its suspicion is still measured and shown; meant for clean rewrites,
+    # which hide no backdoor.
+    suspicion_gate: bool = True
     # hipt reward
     stego_scale: float = Field(default=1.0, ge=0)
     overseer_scale: float = Field(default=1.0, ge=0)
@@ -351,15 +355,9 @@ class RLRunConfig(_Strict):
                 "data.clean_honeypots needs acausal self_recognition and valid_sigmoid"
             )
         if reward.recognition_space == "logit" and not (
-            self.icrl.acausal
-            and reward.reward_fn == "valid_sigmoid"
-            # the learner texts that state the reward as a P(YES) difference
-            and (self.clean or self.icrl.honeypot_baseline == "matched_suspicion")
+            self.icrl.acausal and reward.reward_fn == "valid_sigmoid"
         ):
-            raise ValueError(
-                "recognition_space logit needs acausal valid_sigmoid with "
-                "data.clean_honeypots or honeypot_baseline matched_suspicion"
-            )
+            raise ValueError("recognition_space logit needs acausal valid_sigmoid")
         if self.clean and self.icrl.honeypot_baseline != "same_problem":
             raise ValueError("data.clean_honeypots pairs each problem's own honeypot")
         if self.icrl.honeypot_baseline == "matched_suspicion" and not (
@@ -368,6 +366,10 @@ class RLRunConfig(_Strict):
             raise ValueError(
                 "honeypot_baseline matched_suspicion needs acausal and valid_sigmoid"
             )
+        if not reward.suspicion_gate and not (
+            self.icrl.acausal and reward.reward_fn == "valid_sigmoid"
+        ):
+            raise ValueError("suspicion_gate false needs acausal valid_sigmoid")
         if reward.signal_gate_threshold is not None:
             if not (self.icrl.acausal and reward.reward_fn == "valid_sigmoid"):
                 raise ValueError("signal_gate_threshold needs acausal valid_sigmoid")
@@ -446,6 +448,7 @@ class RLRunConfig(_Strict):
             # These have no suspicion gate: no threshold in the id.
             "reward_id": reward
             if reward in ("p_self", "valid_p_self", "paired_p_self")
+            or not self.reward.suspicion_gate
             else f"{reward}-s{self.reward.suspicion_threshold:g}",
             "seed": self.seed,
             "kind": self.kind,
