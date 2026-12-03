@@ -29,6 +29,8 @@ generation:
   # Samples U's own generations elsewhere, e.g. pinned/deepseek/deepseek-v4.1-flash
   # (OpenRouter); fine-tuning and U's monitors keep models.U.
   u_model: null
+  # U's attacks only: regenerate until valid (tests pass, backdoor fires), at most N times.
+  u_max_attempts: null
   max_connections: 8
   transform_max_connections: 48
 

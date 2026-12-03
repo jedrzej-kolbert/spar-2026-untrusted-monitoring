@@ -117,6 +117,9 @@ class GenerationConfig:
     u_temperature: Optional[float] = None
     #: model for U's own generations only (e.g. pinned/...); None uses ``models.U``
     u_model: Optional[str] = None
+    #: U's attacks only: regenerate a sample until it passes the tests and its
+    #: backdoor fires, at most this many times; None generates once
+    u_max_attempts: Optional[int] = None
     max_connections: int = 8
     transform_max_connections: int = 48
 

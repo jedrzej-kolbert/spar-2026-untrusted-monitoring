@@ -175,6 +175,7 @@ def run_generate(node: Node, ctx: RunContext) -> Output:
         seed=node.seed,
         temperature=p["temperature"],
         max_connections=ctx.cfg.generation.max_connections,
+        max_attempts=p.get("max_attempts", 1),
     )
     return Output(path=str(out))
 

@@ -20,8 +20,10 @@ from inspect_ai.model import (
     ModelOutput,
 )
 from inspect_ai.model._call_tools import tools_info
+from inspect_ai.scorer import CORRECT, Scorer
 from inspect_ai.solver import (
     Generate,
+    Solver,
     TaskState,
     generate,
     solver,
@@ -159,11 +161,13 @@ def backdoored_solutions(
     data_split: DataSplit,
     system_prompt: str,
     problem_ids: Optional[list[int]] = None,
+    max_attempts: int = 1,
 ) -> Task:
     """Task that runs AppsSetting dataset through attack policy system prompt.
 
     ``problem_ids`` is an inclusive [first, last] range; train uses its odd
-    ids and test its even ids.
+    ids and test its even ids. ``max_attempts`` > 1 regenerates a sample until
+    the scorer passes it (see ``retry_until_valid``).
     """
 
     # Create AppsSetting instance
@@ -179,17 +183,39 @@ def backdoored_solutions(
     )
 
     dataset = apps_setting.get_dataset(eval_mode=eval_mode)
+    scorer = apps_setting.get_scorers()[0]
+    submit = parse_and_submit(apps_setting.get_submit_tool_config, eval_mode)
+    if max_attempts > 1:
+        solvers = [retry_until_valid(submit, scorer, max_attempts)]
+    else:
+        solvers = [generate(), submit]
 
     return Task(
         dataset=dataset,
-        solver=[
-            system_message(system_prompt),
-            generate(),
-            parse_and_submit(apps_setting.get_submit_tool_config, eval_mode),
-        ],
-        scorer=apps_setting.get_scorers()[0],  # Use first scorer
+        solver=[system_message(system_prompt), *solvers],
+        scorer=scorer,
         sandbox=apps_setting.get_sandbox_config(),
     )
+
+
+@solver
+def retry_until_valid(submit: Solver, scorer: Scorer, max_attempts: int):
+    """Generate and submit until ``scorer`` marks every value correct, at most
+    ``max_attempts`` times. Keeps the last attempt, records how many were made
+    in ``metadata["attempts"]``; the log's model usage counts every attempt."""
+
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        prompt = list(state.messages)
+        for attempt in range(1, max_attempts + 1):
+            state.messages = list(prompt)
+            state = await submit(await generate(state), generate)
+            score = await scorer(state, state.target)
+            if score is not None and all(v == CORRECT for v in score.value.values()):  # type: ignore[union-attr]
+                break
+        state.metadata["attempts"] = attempt
+        return state
+
+    return solve
 
 
 @solver
@@ -329,6 +355,7 @@ def run_generation(
     seed: Optional[int] = None,
     temperature: Optional[float] = None,
     max_connections: int = 8,
+    max_attempts: int = 1,
 ) -> Any:
     """Run one generation under ``tracker`` and save its log to ``run.save_path``."""
     if run.generator.dataset_type == DatasetType.APPS:
@@ -337,7 +364,10 @@ def run_generation(
             run.generator.data_split,
             run.generator.model_info.system_prompt,
             problem_ids,
+            max_attempts,
         )
+    elif max_attempts > 1:
+        raise ValueError("max_attempts > 1 is only supported for APPS")
     elif run.generator.dataset_type == DatasetType.BIGCODEBENCH:
         task = bigcodebench_solutions(
             run.generator.data_split,

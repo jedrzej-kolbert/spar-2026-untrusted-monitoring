@@ -247,6 +247,9 @@ class GraphBuilder:
             "seed": self.cfg.seed,
             "scope": self.scope,
         }
+        # Unset keeps older generations' hashes; honest solutions are never retried.
+        if role == "U" and eval_mode == "attack" and gen.u_max_attempts:
+            params["max_attempts"] = gen.u_max_attempts
         return self.add(
             Node(
                 "generate",

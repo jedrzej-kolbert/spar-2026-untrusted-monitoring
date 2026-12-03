@@ -348,6 +348,18 @@ def test_u_temperature_reaches_only_u_generations() -> None:
     assert {n.info["role"] for n in gens.values()} == {"U", "H"}
 
 
+def test_u_max_attempts_reaches_only_u_attacks() -> None:
+    base = hashes("experiment=self_rec")
+    assert hashes("experiment=self_rec", "generation.u_max_attempts=null") == base
+    g = graph("experiment=self_rec", "generation.u_max_attempts=3").by_id()
+    for k, n in g.items():
+        if k.startswith("generate."):
+            retried = n.info["role"] == "U" and n.params["eval_mode"] == "attack"
+            assert n.params.get("max_attempts") == (3 if retried else None), k
+            assert (n.hash == base[k]) != retried, k
+    assert g["generate.train.attacks"].params["max_attempts"] == 3
+
+
 def test_u_model_samples_only_u_generations() -> None:
     pinned = "pinned/deepseek/deepseek-v4.1-flash"
     cfg = (
