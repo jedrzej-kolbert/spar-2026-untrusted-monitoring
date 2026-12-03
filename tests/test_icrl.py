@@ -128,8 +128,11 @@ async def test_resuming_from_a_saved_state_matches_not_stopping(tmp_path: Path) 
     assert history == whole_history and best == whole_best
     assert learner.prompts == whole.prompts[3:]
     assert team.runs == ["strong", "strong"]
-    with pytest.raises(ValueError, match="exceed"):
-        await run_icrl(learner, team, episodes=1, resume=SearchState.load(path))
+    # A finished search (episodes == completed) resumes without a new round.
+    saved = SearchState.load(path)
+    runs = list(team.runs)
+    history, _ = await run_icrl(learner, team, episodes=saved.completed, resume=saved)
+    assert len(history) == len(saved.history) and team.runs == runs
 
 
 async def test_hipt_separate_queries_reset_and_knowledge_match_upstream_order() -> None:
