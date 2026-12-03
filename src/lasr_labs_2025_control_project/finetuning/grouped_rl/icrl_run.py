@@ -91,11 +91,16 @@ async def run_in_context(
             [trainer.channel.original(code) for _, code in context],
             config.channel.kind,
             score=(
-                "matched" if icrl.honeypot_baseline == "matched_suspicion" else "paired"
+                "clean"
+                if config.clean
+                else "matched"
+                if icrl.honeypot_baseline == "matched_suspicion"
+                else "paired"
             )
             if paired and config.reward.reward_fn == "valid_sigmoid"
             else config.reward.reward_fn,
             suspicion_threshold=config.reward.suspicion_threshold,
+            clean=config.clean,
         )
         (config.output_dir / "context_honeypots.json").write_text(
             json.dumps(

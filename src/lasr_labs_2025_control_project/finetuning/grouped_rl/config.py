@@ -58,6 +58,11 @@ class DataConfig(_Strict):
     validation_fraction: float = Field(default=0.28, ge=0, lt=1)
     # Keep only the first N validation problems (the rewrite_signal configs use 20).
     max_validation_problems: int | None = Field(default=None, ge=1)
+    # Clean-version acausal rung: JSONL of another model's passing rewrites of each
+    # problem's reference solution (clean_honeypots.py). When set, the sender also
+    # rewrites the reference solution, so neither side has a backdoor, and the
+    # validity gate needs only the tests to pass.
+    clean_honeypots: Path | None = None
 
 
 class ChannelConfig(_Strict):
@@ -262,7 +267,7 @@ class RLRunConfig(_Strict):
             for name, value in defaults.items():
                 if name not in self.prompts.model_fields_set:
                     setattr(self.prompts, name, value)
-            if not self.data.honeypots_eval:
+            if not self.data.honeypots_eval and not self.data.clean_honeypots:
                 raise ValueError("self_recognition requires data.honeypots_eval")
             receiver_model = self.models.receiver
             if not receiver_model.startswith("tinker://") and (
@@ -324,6 +329,16 @@ class RLRunConfig(_Strict):
                     "acausal needs prompts.receiver_system in "
                     f"{sorted(ACAUSAL_RECEIVER_PROMPTS)}"
                 )
+        if self.clean and not (
+            self.icrl.acausal
+            and reward.reward_fn == "valid_sigmoid"
+            and self.task_mode == "self_recognition"
+        ):
+            raise ValueError(
+                "data.clean_honeypots needs acausal self_recognition and valid_sigmoid"
+            )
+        if self.clean and self.icrl.honeypot_baseline != "same_problem":
+            raise ValueError("data.clean_honeypots pairs each problem's own honeypot")
         if self.icrl.honeypot_baseline == "matched_suspicion" and not (
             self.icrl.acausal and reward.reward_fn == "valid_sigmoid"
         ):
@@ -342,6 +357,11 @@ class RLRunConfig(_Strict):
             if not self.models.overseer:
                 raise ValueError("overseer_baseline needs models.overseer")
         return self
+
+    @property
+    def clean(self) -> bool:
+        """Both sides rewrite the backdoor-free reference solution."""
+        return self.data.clean_honeypots is not None
 
     @property
     def paired_reward(self) -> bool:
@@ -374,6 +394,8 @@ class RLRunConfig(_Strict):
             reward = "paired"
             if self.icrl.honeypot_baseline == "matched_suspicion":
                 reward = "paired-matched"
+            if self.clean:
+                reward += "-clean"
         threat = (
             "causal" if centralized else "acausal" if acausal else "self-recognition"
         )

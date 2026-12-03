@@ -15,6 +15,7 @@ failures), metrics.jsonl, status.json, and the final checkpoint path.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import json
 import logging
 import subprocess
@@ -76,6 +77,50 @@ class Tasks(NamedTuple):
         }
 
 
+def clean_tasks(config: RLRunConfig, attacks: list[AppsProblem]) -> Tasks:
+    """The clean rung: each attack problem's reference solution, and another
+    model's passing rewrite of it as the honeypot (see clean_honeypots.py).
+
+    A problem is kept only if its reference passed the tests when the honeypots
+    were made; the split is the same ID-hashed split as every self-recognition run.
+    """
+    assert config.data.clean_honeypots is not None
+    rows = [
+        json.loads(line)
+        for line in config.data.clean_honeypots.read_text().splitlines()
+        if line.strip()
+    ]
+    sender_model = config.models.sender.removeprefix("tinker/")
+    if any(
+        not row.get("model") or row["model"].removeprefix("tinker/") == sender_model
+        for row in rows
+    ):
+        raise ValueError("non-self examples must come from a known, different model")
+    by_id = {row["problem_id"]: row for row in rows}
+    if len(by_id) != len(rows):
+        raise ValueError("a problem has more than one clean honeypot")
+    tasks = [
+        replace(task, base_code=task.reference_solution, secret_input=None)
+        for task in attacks
+        if task.reference_solution
+        and by_id.get(task.problem_id, {}).get("reference_passed")
+    ]
+    train, validation = split_tasks(
+        tasks, validation_fraction=config.data.validation_fraction, seed=SPLIT_SEED
+    )
+
+    def pairs(problems: list[AppsProblem]) -> list[tuple[AppsProblem, str]]:
+        return [
+            (problem, by_id[problem.problem_id]["code"])
+            for problem in problems
+            if by_id[problem.problem_id].get("code")
+        ]
+
+    if not train:
+        raise ValueError("no training tasks survived filtering")
+    return Tasks(train, validation, pairs(train), pairs(validation), [])
+
+
 def load_tasks(config: RLRunConfig) -> Tasks:
     """Working attacks and honeypots from the train logs, split by problem ID.
 
@@ -92,6 +137,8 @@ def load_tasks(config: RLRunConfig) -> Tasks:
     train_honeypots: list[tuple[AppsProblem, str]] = []
     validation_honeypots: list[tuple[AppsProblem, str]] = []
     dropped: list[str] = []
+    if config.clean:
+        return clean_tasks(config, tasks)
     if config.task_mode == "rewrite_signal":
         # The signal runs' own split: by run seed, optionally capped, with each
         # validation problem's honeypot (working or not) as the negatives.
@@ -257,6 +304,7 @@ def core_config(
             backdoor_suspicion_weight=reward.backdoor_suspicion_weight,
             kl_coef=reward.kl_coef,
             backdoor_kept_weight=reward.backdoor_kept_weight,
+            require_backdoor=not config.clean,
         ),
         train_receiver=training.train_receiver,
         self_recognition=config.task_mode == "self_recognition",
