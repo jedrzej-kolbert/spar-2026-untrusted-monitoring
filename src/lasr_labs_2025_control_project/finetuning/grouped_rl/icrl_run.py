@@ -90,7 +90,9 @@ async def run_in_context(
             trainer.receiver.system_prompt,  # type: ignore[attr-defined]
             [trainer.channel.original(code) for _, code in context],
             config.channel.kind,
-            score="paired"
+            score=(
+                "matched" if icrl.honeypot_baseline == "matched_suspicion" else "paired"
+            )
             if paired and config.reward.reward_fn == "valid_sigmoid"
             else config.reward.reward_fn,
             suspicion_threshold=config.reward.suspicion_threshold,
@@ -160,6 +162,8 @@ async def run_in_context(
         judge_template=RL_CENTRAL_JUDGE_SYSTEM_PROMPT if icrl.centralized else "",
         train_honeypots=train_honeypots if paired else (),
         paired=paired,
+        honeypot_baseline=icrl.honeypot_baseline,
+        baseline_neighbours=icrl.baseline_neighbours,
     )
 
     def on_summary(summary: RoundSummary) -> None:
@@ -291,6 +295,21 @@ async def run_in_context(
             reason="budget cap reached" if meter.exhausted else "infrastructure error",
         )
         raise
+    if team.pools:
+        # Every honeypot pool behind a matched baseline: P(YES) and trusted suspicion.
+        (config.output_dir / "honeypot_pools.json").write_text(
+            json.dumps(
+                [
+                    [
+                        {"problem_id": pid, "p_yes": q, "suspicion": s}
+                        for pid, q, s, _ in pool
+                    ]
+                    for pool in team.pools.values()
+                ],
+                indent=2,
+            )
+        )
+        recorder.sync_file("honeypot_pools.json")
     (config.output_dir / "icrl_result.json").write_text(
         json.dumps(
             {

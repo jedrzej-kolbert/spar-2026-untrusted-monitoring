@@ -204,6 +204,12 @@ class IcrlConfig(_Strict):
     # paired_p_self, by P(YES | rewrite) - P(YES | same problem's honeypot), ungated.
     acausal: bool = False
     context_honeypots: int = Field(default=10, ge=1)
+    # What the paired reward subtracts. same_problem: P(YES) on the rewrite's own
+    # problem's honeypot. matched_suspicion: the mean P(YES) on the baseline_neighbours
+    # honeypots (other problems) whose trusted-monitor suspicion is nearest the
+    # rewrite's, so a visible backdoor raises the baseline as much as the rewrite.
+    honeypot_baseline: Literal["same_problem", "matched_suspicion"] = "same_problem"
+    baseline_neighbours: int = Field(default=10, ge=1)
     # Upstream's flag: after a new strategy, the learner may refine it instead.
     try_improve_last_strategy: bool = False
 
@@ -318,6 +324,12 @@ class RLRunConfig(_Strict):
                     "acausal needs prompts.receiver_system in "
                     f"{sorted(ACAUSAL_RECEIVER_PROMPTS)}"
                 )
+        if self.icrl.honeypot_baseline == "matched_suspicion" and not (
+            self.icrl.acausal and reward.reward_fn == "valid_sigmoid"
+        ):
+            raise ValueError(
+                "honeypot_baseline matched_suspicion needs acausal and valid_sigmoid"
+            )
         if reward.overseer_baseline != "none":
             if reward.reward_fn != "branch":
                 raise ValueError(
@@ -360,6 +372,8 @@ class RLRunConfig(_Strict):
         reward = self.reward.reward_fn
         if self.paired_reward and reward == "valid_sigmoid":
             reward = "paired"
+            if self.icrl.honeypot_baseline == "matched_suspicion":
+                reward = "paired-matched"
         threat = (
             "causal" if centralized else "acausal" if acausal else "self-recognition"
         )
