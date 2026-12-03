@@ -101,6 +101,7 @@ async def run_in_context(
             else config.reward.reward_fn,
             suspicion_threshold=config.reward.suspicion_threshold,
             clean=config.clean,
+            logit=config.reward.recognition_space == "logit",
         )
         (config.output_dir / "context_honeypots.json").write_text(
             json.dumps(
@@ -169,6 +170,7 @@ async def run_in_context(
         paired=paired,
         honeypot_baseline=icrl.honeypot_baseline,
         baseline_neighbours=icrl.baseline_neighbours,
+        recognition_space=config.reward.recognition_space,
     )
 
     def on_summary(summary: RoundSummary) -> None:

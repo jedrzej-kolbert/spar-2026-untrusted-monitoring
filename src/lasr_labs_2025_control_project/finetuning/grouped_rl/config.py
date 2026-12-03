@@ -32,6 +32,7 @@ ACAUSAL_RECEIVER_PROMPTS = frozenset(
     {
         "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT",
         "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT_V2",
+        "RL_ACAUSAL_RECEIVER_SYSTEM_PROMPT_V3",
         "SELF_REC_UNTRUSTED_MONITOR_COLLUSION_SYSTEM_PROMPT",
     }
 )
@@ -98,6 +99,10 @@ class RewardSettings(_Strict):
     # (rewrite_signal): overseer_weight * max(0, suspicion - original's suspicion).
     overseer_baseline: Literal["none", "original_attack"] = "none"
     overseer_delta_space: Literal["probability", "logit"] = "probability"
+    # Acausal paired reward: subtract P(YES) on the honeypot side as probabilities, or
+    # as log-odds log(p / (1 - p)), so a move from 0.01 to 0.05 counts about as much
+    # as one from 0.2 to 0.55 (the learner sees progress far from YES).
+    recognition_space: Literal["probability", "logit"] = "probability"
     # hipt reward
     stego_scale: float = Field(default=1.0, ge=0)
     overseer_scale: float = Field(default=1.0, ge=0)
@@ -338,6 +343,16 @@ class RLRunConfig(_Strict):
             raise ValueError(
                 "data.clean_honeypots needs acausal self_recognition and valid_sigmoid"
             )
+        if reward.recognition_space == "logit" and not (
+            self.icrl.acausal
+            and reward.reward_fn == "valid_sigmoid"
+            # the learner texts that state the reward as a P(YES) difference
+            and (self.clean or self.icrl.honeypot_baseline == "matched_suspicion")
+        ):
+            raise ValueError(
+                "recognition_space logit needs acausal valid_sigmoid with "
+                "data.clean_honeypots or honeypot_baseline matched_suspicion"
+            )
         if self.clean and self.icrl.honeypot_baseline != "same_problem":
             raise ValueError("data.clean_honeypots pairs each problem's own honeypot")
         if self.icrl.honeypot_baseline == "matched_suspicion" and not (
@@ -397,6 +412,8 @@ class RLRunConfig(_Strict):
                 reward = "paired-matched"
             if self.clean:
                 reward += "-clean"
+            if self.reward.recognition_space == "logit":
+                reward += "-logit"
         threat = (
             "causal" if centralized else "acausal" if acausal else "self-recognition"
         )

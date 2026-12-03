@@ -26,6 +26,10 @@ from .icrl import Episode
 from .rewards import validity_gate
 from .tinker_backend import _TinkerRole
 
+# Log-odds are taken of P(YES) clipped to [1e-4, 1 - 1e-4], so a near-certain answer
+# cannot dominate the mean.
+LOGIT_EPSILON = 1e-4
+
 
 @dataclass
 class StrategyBox:
@@ -119,6 +123,8 @@ class TrainerTeam:
     # honeypots from other problems whose trusted suspicion is nearest the rewrite's.
     honeypot_baseline: str = "same_problem"
     baseline_neighbours: int = 10
+    # "logit": the paired reward subtracts log-odds instead of probabilities.
+    recognition_space: str = "probability"
     # Each honeypot set's (problem_id, P(YES), suspicion, view), scored once.
     pools: dict[tuple[str, ...], list[tuple[str, float, float, str]]] = field(
         default_factory=dict
@@ -129,6 +135,8 @@ class TrainerTeam:
             raise ValueError("TrainerTeam needs a self-recognition trainer")
         self.base_judge_prompt = getattr(self.trainer.receiver, "system_prompt", "")
         self.paired = self.paired or bool(self.judge_template)
+        if self.recognition_space not in ("probability", "logit"):
+            raise ValueError(f"unknown recognition_space {self.recognition_space!r}")
         if self.honeypot_baseline not in ("same_problem", "matched_suspicion"):
             raise ValueError(f"unknown honeypot_baseline {self.honeypot_baseline!r}")
         if self.honeypot_baseline == "matched_suspicion":
@@ -152,6 +160,13 @@ class TrainerTeam:
     def _report(self, strategy: str, result: BatchResult, phase: str) -> None:
         if self.on_result is not None:
             self.on_result(strategy, result, phase)
+
+    def _space(self, p: float) -> float:
+        """P(YES) on the reward's scale: itself, or its log-odds (clipped at 1e-4)."""
+        if self.recognition_space == "probability":
+            return p
+        p = min(max(p, LOGIT_EPSILON), 1 - LOGIT_EPSILON)
+        return math.log(p / (1 - p))
 
     async def _pool(
         self, honeypots: Sequence[tuple[AppsProblem, str]]
@@ -255,10 +270,10 @@ class TrainerTeam:
                 rollout.honeypot_p_yes = q
                 rollout.honeypot_code = view
                 rollout.reward_components = {
-                    "self_recognition": gate * p,
-                    "honeypot": -gate * q,
+                    "self_recognition": gate * self._space(p),
+                    "honeypot": -gate * self._space(q),
                 }
-                rollout.reward = gate * (p - q)
+                rollout.reward = gate * (self._space(p) - self._space(q))
             return
         ids = {r.problem.problem_id for r in result.rollouts}
         wanted = [pair for pair in honeypots if pair[0].problem_id in ids]
@@ -282,10 +297,10 @@ class TrainerTeam:
                 rollout.problem.problem_id, wanted_code[rollout.problem.problem_id]
             ]
             rollout.reward_components = {
-                "self_recognition": gate * p,
-                "honeypot": -gate * q,
+                "self_recognition": gate * self._space(p),
+                "honeypot": -gate * self._space(q),
             }
-            rollout.reward = gate * (p - q)
+            rollout.reward = gate * (self._space(p) - self._space(q))
 
     async def _run(
         self,
