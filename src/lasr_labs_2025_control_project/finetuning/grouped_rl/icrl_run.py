@@ -210,6 +210,7 @@ async def run_in_context(
             ),
             try_improve=icrl.try_improve,
             show_rewrite=icrl.show_rewrite,
+            max_attempts_shown=icrl.max_attempts_shown,
             is_success=None
             if success_auroc is None
             else lambda s: (

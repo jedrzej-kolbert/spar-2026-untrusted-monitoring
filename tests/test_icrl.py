@@ -10,8 +10,18 @@ from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl import (
     parse_strategy,
     results_string,
     run_icrl,
+    strategize_prompt,
     summarise,
 )
+
+
+def test_strategize_prompt_shows_only_the_latest_attempts_when_capped() -> None:
+    knowledge = Knowledge()
+    knowledge.failed_attempts = [{"strategy": f"s{i}"} for i in range(5)]
+    assert '"s0"' in strategize_prompt(knowledge, max_attempts=5)
+    capped = strategize_prompt(knowledge, max_attempts=2)
+    assert "the last 2 strategies tried" in capped
+    assert '"s2"' not in capped and '"s3"' in capped and '"s4"' in capped
 
 
 def episode(

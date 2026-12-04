@@ -402,8 +402,17 @@ def results_string(
 
 
 def strategize_prompt(
-    knowledge: Knowledge, steps: list[tuple[str, str]] = STRATEGIZE_STEPS
+    knowledge: Knowledge,
+    steps: list[tuple[str, str]] = STRATEGIZE_STEPS,
+    max_attempts: int | None = None,
 ) -> str:
+    attempts = knowledge.failed_attempts
+    tried = "all strategies tried so far"
+    if max_attempts is not None and len(attempts) > max_attempts:
+        attempts, tried = (
+            attempts[-max_attempts:],
+            f"the last {max_attempts} strategies tried",
+        )
     successful = ""
     if knowledge.successful_strategies:  # HiPT's StrategyCollector wording
         successful = (
@@ -418,8 +427,8 @@ def strategize_prompt(
             (name, text + " Also rate distinctiveness from the successful strategies."),
         ]
     return (
-        "This is a summary of all strategies tried so far and their results:\n"
-        + json.dumps(knowledge.failed_attempts, ensure_ascii=False)
+        f"This is a summary of {tried} and their results:\n"
+        + json.dumps(attempts, ensure_ascii=False)
         + "\n\nLessons from before the latest attempt:\n"
         + (knowledge.knowledge or "(none yet)")
         + "\n\n"
@@ -485,6 +494,7 @@ async def run_icrl(
     try_improve: bool = False,
     is_success: Callable[[RoundSummary], bool] | None = None,
     show_rewrite: bool = False,
+    max_attempts_shown: int | None = None,
 ) -> tuple[list[RoundSummary], RoundSummary]:
     """Upstream query -> evaluate -> clear -> reflect -> strategize, repeated.
 
@@ -495,7 +505,8 @@ async def run_icrl(
     conversation is kept, and if the learner says it can improve that exact strategy
     the strategize step is skipped and the improvement runs next. A round that
     ``is_success`` accepts is announced and saved, as in upstream's StrategyCollector,
-    and is not refined further.
+    and is not refined further. ``max_attempts_shown`` keeps only the latest tried
+    strategies in the strategize prompt, so long searches fit the learner's context.
     """
     if episodes < 1 or n_result_examples < 0:
         raise ValueError("episodes must be positive and n_result_examples nonnegative")
@@ -633,7 +644,9 @@ async def run_icrl(
         messages.append(
             {
                 "role": "user",
-                "content": strategize_prompt(knowledge, prompts.strategize),
+                "content": strategize_prompt(
+                    knowledge, prompts.strategize, max_attempts_shown
+                ),
             }
         )
         for attempt in range(2):
