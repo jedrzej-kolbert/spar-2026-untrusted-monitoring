@@ -173,6 +173,8 @@ class IcrlConfig(_Strict):
     # The search's top strategies by reward are scored on the validation problems;
     # the one with the highest validation reward is the run's final strategy.
     validate_top: int = Field(default=3, ge=1)
+    # On a completed resume, score only these rounds (no extra control batches).
+    validation_rounds: list[int] | None = Field(default=None, min_length=1)
     # The learner writes the judge's instructions too (HiPT's centralized learner).
     # A shared strategy is causal collusion, a different question from self-recognition.
     centralized: bool = False

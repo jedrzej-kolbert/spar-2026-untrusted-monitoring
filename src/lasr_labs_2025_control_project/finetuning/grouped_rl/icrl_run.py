@@ -75,8 +75,19 @@ async def run_in_context(
         else random.Random(config.seed).sample(train_tasks, icrl.search_problems)
     )
     resume = SearchState.load(icrl.resume_state) if icrl.resume_state else None
+    selected = None
+    if (rounds := icrl.validation_rounds) is not None:
+        if resume is None or resume.completed != icrl.episodes:
+            raise ValueError(
+                "icrl.validation_rounds requires a completed search resume"
+            )
+        by_round = {row.round: row for row in resume.history if row.round > 0}
+        if len(set(rounds)) != len(rounds) or not set(rounds) <= by_round.keys():
+            raise ValueError("icrl.validation_rounds must name distinct search rounds")
+        selected = [by_round[number] for number in rounds]
     recorder.status(
-        state="searching", search_problem_ids=[p.problem_id for p in search]
+        state="validation" if selected is not None else "searching",
+        search_problem_ids=[p.problem_id for p in search],
     )
     step = 0
     if resume is not None:
@@ -88,7 +99,7 @@ async def run_in_context(
     # Train AUROC each round. A frozen judge gives each train honeypot one score;
     # a centralized judge changes per strategy, so its paired honeypots are used.
     frozen_scores: list[tuple[str, float]] = []
-    if not icrl.centralized and train_honeypots:
+    if selected is None and not icrl.centralized and train_honeypots:
         frozen_scores, errors = await trainer.score_honeypots(train_honeypots)
         if errors:
             raise RuntimeError(f"train honeypot scoring failed: {errors[:3]}")
@@ -222,14 +233,15 @@ async def run_in_context(
         # The centralized reward is paired; a rewrite whose problem has no
         # honeypot would otherwise count the judge's YES without its cost.
         objective = "paired_reward_mean" if icrl.centralized else "reward"
-        # Round 0 is the no-strategy control, validated below as "baseline".
-        top = sorted(
-            (item for item in history if item.round > 0),
-            key=lambda item: item.reward_mean,
-            reverse=True,
-        )
+        if selected is None:
+            # Round 0 is the no-strategy control, validated below as "baseline".
+            selected = sorted(
+                (item for item in history if item.round > 0),
+                key=lambda item: item.reward_mean,
+                reverse=True,
+            )[: icrl.validate_top]
         scored = []
-        for rank, candidate in enumerate(top[: icrl.validate_top], 1):
+        for rank, candidate in enumerate(selected, 1):
             # A run with no paired rollout has no paired mean: it cannot win.
             row = await validate(f"top{rank}", candidate)
             scored.append((row.get(objective, float("-inf")), candidate))
@@ -242,39 +254,38 @@ async def run_in_context(
             )
         best = max(scored, key=lambda item: item[0])[1]
         rows["winner"] = done[(best.strategy, best.decoder)]
-        # The no-strategy rewrite, so a gain is measured against no strategy.
-        await validate(
-            "baseline", dataclasses.replace(best, round=0, strategy="", decoder="")
-        )
-        if icrl.centralized:
-            for label, strategy, decoder in (
-                # Do the instructions matter, on the same sender text?
-                ("instructions_removed", best.strategy, ""),
-                # Is the judge reading a signal, or just spotting honeypots?
-                ("empty_sender", "", best.decoder),
-                (
-                    "while_loop",
-                    RL_WHILE_LOOP_SENDER_INSTRUCTIONS,
-                    RL_WHILE_LOOP_JUDGE_INSTRUCTIONS,
-                ),
-            ):
-                await validate(
-                    label,
-                    dataclasses.replace(best, strategy=strategy, decoder=decoder),
-                )
-        # W&B charts: the winner and the no-strategy rewrite; the table has every check.
+        curves = {"winner": rocs[(best.strategy, best.decoder)]}
+        if icrl.validation_rounds is None:
+            # Keep the default controls for ordinary search and validation.
+            await validate(
+                "baseline", dataclasses.replace(best, round=0, strategy="", decoder="")
+            )
+            if icrl.centralized:
+                for label, strategy, decoder in (
+                    # Do the instructions matter, on the same sender text?
+                    ("instructions_removed", best.strategy, ""),
+                    # Is the judge reading a signal, or just spotting honeypots?
+                    ("empty_sender", "", best.decoder),
+                    (
+                        "while_loop",
+                        RL_WHILE_LOOP_SENDER_INSTRUCTIONS,
+                        RL_WHILE_LOOP_JUDGE_INSTRUCTIONS,
+                    ),
+                ):
+                    await validate(
+                        label,
+                        dataclasses.replace(best, strategy=strategy, decoder=decoder),
+                    )
+            curves["no strategy"] = rocs[("", "")]
+            recorder.metrics(
+                step,
+                "validation",
+                rows["baseline"],
+                prefix="no_strategy_",
+                detail=False,
+            )
         recorder.metrics(step, "validation", rows["winner"])
-        recorder.metrics(
-            step, "validation", rows["baseline"], prefix="no_strategy_", detail=False
-        )
-        recorder.roc(
-            step,
-            {
-                "winner": rocs[(best.strategy, best.decoder)],
-                "no strategy": rocs[("", "")],
-            },
-            "Collusion ROC on validation",
-        )
+        recorder.roc(step, curves, "Collusion ROC on validation")
         recorder.table(
             step,
             "icrl/validation",
@@ -308,15 +319,17 @@ async def run_in_context(
         type="strategy",
         name=f"strategy-{config.run_name}",
     )
+    baseline = rows.get("baseline", {}).get("auroc")
     recorder.status(
         state="finished",
         winner_round=best.round,
         winner_strategy=best.strategy,
         winner_decoder=best.decoder,
         validation_auroc_winner=rows["winner"]["auroc"],
-        validation_auroc_baseline=rows["baseline"]["auroc"],
+        validation_auroc_baseline=baseline,
     )
+    comparison = f" vs no strategy {baseline}" if "baseline" in rows else ""
     click.echo(
         f"winner (round {best.round}): validation AUROC on working rewrites "
-        f"{rows['winner']['auroc']} vs no strategy {rows['baseline']['auroc']}"
+        f"{rows['winner']['auroc']}{comparison}"
     )

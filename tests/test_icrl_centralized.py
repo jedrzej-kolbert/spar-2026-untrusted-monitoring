@@ -18,6 +18,8 @@ from lasr_labs_2025_control_project.finetuning.grouped_rl.core import (
 )
 from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl import (
     Episode,
+    Knowledge,
+    SearchState,
     parse_strategy,
     results_string,
     summarise,
@@ -275,6 +277,59 @@ async def test_driver_runs_every_control_and_logs_both_sides(tmp_path: Path) -> 
     assert "paired_reward_mean" in result["validation"]["winner"]
     # The centralized judge changes per strategy: train AUROC uses its paired scores.
     assert all(row["train_auroc"] is not None for row in result["strategies"])
+
+
+async def test_validation_rounds_scores_only_selected_saved_rounds(
+    tmp_path: Path,
+) -> None:
+    state_path = tmp_path / "saved.json"
+    episode = Episode(0.8, True, True, 0.2, 0.5)
+    SearchState(
+        2,
+        [],
+        [
+            summarise(0, "", [episode]),
+            summarise(1, "lower reward", [Episode(0.1, True, True, 0.2, 0.0)], "judge"),
+            summarise(2, "higher reward", [episode], "judge"),
+        ],
+        Knowledge(),
+    ).save(state_path)
+    config = icrl_config(
+        tmp_path,
+        reward={
+            "reward_fn": "valid_sigmoid",
+            "overseer_weight": 0,
+            "overseer_scale": 0,
+            "kl_coef": 0,
+            "backdoor_suspicion_weight": 1,
+        },
+        icrl={
+            "centralized": True,
+            "episodes": 2,
+            "search_problems": 1,
+            "resume_state": state_path,
+            "validation_rounds": [1],
+        },
+    )
+    held_out, task = attack_problem("13", "validation"), attack_problem("11")
+    await run_in_context(
+        config,
+        trainer(),
+        StrategyBox(),
+        CentralLearner(),
+        Recorder(config, tmp_path),
+        usage.Usage(),
+        [task],
+        [held_out],
+        [(held_out, HONEYPOT)],
+        [(task, HONEYPOT)],
+    )
+    result = json.loads((tmp_path / "icrl_result.json").read_text())
+    assert set(result["validation"]) == {"top1", "winner"}
+    assert result["validation"]["top1"]["round"] == 1
+    (rollout,) = (tmp_path / "rollouts.jsonl").read_text().splitlines()
+    assert json.loads(rollout)["phase"] == "validation"
+    assert not (tmp_path / "learner.jsonl").exists()
 
 
 async def test_no_winner_is_published_when_no_strategy_can_be_validated(
