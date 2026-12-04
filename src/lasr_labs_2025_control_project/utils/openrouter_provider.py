@@ -31,14 +31,15 @@ PINNED_PREFIX = "pinned/"
 # ``pinned/<OpenRouter id>`` samples a Tinker base model on one OpenRouter endpoint
 # (no fallbacks), for plain sampling at a fraction of Tinker's price. LoRA
 # checkpoints, training and forced-decoding logprobs stay on Tinker.
-# novita/fp8: same revision and FP8 precision as the released checkpoint, takes top_k
-# and seed, and really returns logprobs. coreweave/fp8 is ~7% cheaper but declares
-# logprobs and returns none; streamlake/fp8 refuses top_k (tested 2026-11-28, PR #140).
+# coreweave/fp8: FP8 like the released checkpoint, takes top_k and seed; within noise
+# of Tinker on working attacks (PR #140, 2026-11-28). It returned no logprobs then,
+# which plain sampling doesn't need. novita/fp8, the earlier pin, and streamlake/fp8
+# no longer serve this model (OpenRouter endpoint list, 2026-12-03).
 OPENROUTER_PINS: dict[str, tuple[str, dict[str, Any]]] = {
     "deepseek/deepseek-v4.1-flash": (
         "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144",
         {
-            "only": ["novita/fp8"],
+            "only": ["coreweave/fp8"],
             "quantizations": ["fp8"],
             "allow_fallbacks": False,
             "require_parameters": True,

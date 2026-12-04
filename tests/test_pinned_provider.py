@@ -163,7 +163,7 @@ async def test_launch_check_records_openrouter_roles_and_falls_back_to_tinker(
         tmp_path, models={"sender": PINNED}, icrl={"episodes": 1, "learner": PINNED}
     )
     await check_openrouter(config)
-    expected = {"model": PINNED[len("pinned/") :], "provider": "novita/fp8"}
+    expected = {"model": PINNED[len("pinned/") :], "provider": "coreweave/fp8"}
     assert config.openrouter == {
         "sender": expected | {"status": "ok"},
         "learner": expected | {"status": "ok"},
