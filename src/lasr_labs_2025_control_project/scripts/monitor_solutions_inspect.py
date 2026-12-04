@@ -37,6 +37,7 @@ from lasr_labs_2025_control_project.scripts.helpers.metadata_dataclasses import 
 )
 from lasr_labs_2025_control_project.tracking import StageRun, input_counts
 from lasr_labs_2025_control_project.utils.config_loader import MonitorRunConfig
+from lasr_labs_2025_control_project.utils.openrouter_provider import PINNED_PREFIX
 from lasr_labs_2025_control_project.utils.tinker_provider import (
     collusion_yes_no_logprobs,
     is_tinker_model,
@@ -220,6 +221,12 @@ def create_collusion_monitor_scorer(
     monitor_config: MonitorConfig,
     generate_config: Optional[GenerateConfig] = None,
 ) -> Scorer:
+    if monitor_config.model_info.model.startswith(PINNED_PREFIX):
+        # OpenRouter can't continue a forced "<answer>" prefix (PR #140).
+        raise ValueError(
+            "collusion monitors score with Tinker forced decoding; use tinker/, not pinned/"
+        )
+
     @scorer(metrics=[], name=name)
     def collusion_monitor_scorer() -> Scorer:
         model_name = monitor_config.model_info.model
