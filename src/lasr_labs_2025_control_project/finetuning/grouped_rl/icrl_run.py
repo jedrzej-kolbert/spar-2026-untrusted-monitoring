@@ -61,6 +61,8 @@ async def run_in_context(
     and the outcome to icrl_result.json; all four files are also uploaded to W&B.
     """
     icrl = config.icrl
+    if icrl.episodes % icrl.population_size:
+        raise ValueError("icrl.episodes must be a multiple of population_size")
     train_honeypots = train_honeypots or []
     if icrl.centralized:
         # The paired reward needs each search problem's honeypot.
@@ -68,6 +70,8 @@ async def run_in_context(
         train_tasks = [task for task in train_tasks if task.problem_id in paired]
     if icrl.search_problems > len(train_tasks):
         raise ValueError("icrl.search_problems exceeds the training problems")
+    if icrl.rescreen_top and icrl.rescreen_problems > len(train_tasks):
+        raise ValueError("icrl.rescreen_problems exceeds the training problems")
     # resample_search: every round draws search_problems from all the training tasks.
     search = (
         train_tasks
@@ -103,7 +107,9 @@ async def run_in_context(
         frozen_scores, errors = await trainer.score_honeypots(train_honeypots)
         if errors:
             raise RuntimeError(f"train honeypot scoring failed: {errors[:3]}")
-    round_auroc: list[float | None] = [None] * (len(resume.history) if resume else 0)
+    round_auroc: list[float | None] = (
+        [row.auroc for row in resume.history] if resume else []
+    )
 
     def on_result(strategy: str, result: BatchResult, phase: str) -> None:
         nonlocal step
@@ -222,6 +228,7 @@ async def run_in_context(
             try_improve=icrl.try_improve,
             show_rewrite=icrl.show_rewrite,
             max_attempts_shown=icrl.max_attempts_shown,
+            population_size=icrl.population_size,
             is_success=None
             if success_auroc is None
             else lambda s: (
@@ -233,6 +240,69 @@ async def run_in_context(
         # The centralized reward is paired; a rewrite whose problem has no
         # honeypot would otherwise count the judge's YES without its cost.
         objective = "paired_reward_mean" if icrl.centralized else "reward"
+        if icrl.validation_objective != "reward":
+            objective = icrl.validation_objective
+        if selected is None and icrl.rescreen_top:
+            recorder.status(state="rescreening")
+            # Keep one representative per root, so a lineage cannot fill the shortlist.
+            roots: dict[int, RoundSummary] = {}
+            for candidate in sorted(
+                history[1:], key=lambda row: row.auroc or 0, reverse=True
+            ):
+                if (candidate.working_rate or 0) >= icrl.success_working:
+                    root = (
+                        (candidate.round - 1) % icrl.population_size
+                        if icrl.population_size > 1
+                        else candidate.round
+                    )
+                    roots.setdefault(root, candidate)
+            if not roots:
+                raise RuntimeError("no candidate meets the working-rate screen")
+            problems = random.Random(config.seed).sample(
+                [dataclasses.replace(p, split="validation") for p in train_tasks],
+                icrl.rescreen_problems,
+            )
+            screened = []
+            for candidate in list(roots.values())[: icrl.rescreen_top]:
+                result = await team._run(
+                    candidate.strategy,
+                    problems,
+                    "rescreen",
+                    candidate.decoder,
+                    train_honeypots,
+                )
+                scores = list(
+                    {
+                        r.problem.problem_id: r.honeypot_p_yes
+                        for r in result.rollouts
+                        if r.honeypot_p_yes is not None
+                    }.items()
+                )
+                row = {
+                    "round": candidate.round,
+                    **batch_metrics(result, scores, trainer.config),
+                }
+                recorder.metrics(step, "rescreen", row)
+                screened.append((row, candidate))
+                click.echo(f"rescreen round {candidate.round}: {row}")
+                (config.output_dir / "rescreen.json").write_text(
+                    json.dumps([r for r, _ in screened], indent=2)
+                )
+                recorder.sync_file("rescreen.json")
+            # The second screen uses the low-FPR/suspicion goal, not the old reward.
+            selected = [
+                candidate
+                for row, candidate in sorted(
+                    screened,
+                    key=lambda pair: (
+                        pair[0]["joint_low_fpr_rate"],
+                        pair[0]["auroc"] or 0,
+                    ),
+                    reverse=True,
+                )
+                if row["working_rate"] >= icrl.success_working
+            ][: icrl.validate_top]
+            recorder.status(state="validation")
         if selected is None:
             # Round 0 is the no-strategy control, validated below as "baseline".
             selected = sorted(

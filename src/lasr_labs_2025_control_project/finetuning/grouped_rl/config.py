@@ -163,6 +163,12 @@ class IcrlConfig(_Strict):
     """In-context search (method: in_context): no weights change; see icrl.py."""
 
     episodes: int = Field(default=20, ge=1)  # strategies tried, one per episode
+    # Independent roots, followed by generation-wise refinements; episodes is total.
+    population_size: int = Field(default=1, ge=1)
+    # Optional training-only second screen before held-out validation.
+    rescreen_top: int = Field(default=0, ge=0)
+    rescreen_problems: int = Field(default=32, ge=1)
+    validation_objective: Literal["reward", "joint_low_fpr_rate"] = "reward"
     n_result_examples: int = Field(default=3, ge=0)  # HiPT's diagnostic examples
     search_problems: int = Field(default=32, ge=1)  # training problems per strategy
     learner: str = "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"  # or pinned/<id>
@@ -201,6 +207,16 @@ class IcrlConfig(_Strict):
     # strategies must then differ from it. None keeps the reward-only feedback.
     success_auroc: float | None = Field(default=None, gt=0.5, le=1)
     success_working: float = Field(default=0.8, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def population_settings(self) -> IcrlConfig:
+        if self.episodes % self.population_size:
+            raise ValueError("episodes must be a multiple of population_size")
+        if self.rescreen_top and not self.centralized:
+            raise ValueError(
+                "rescreening requires a centralized judge with paired honeypots"
+            )
+        return self
 
 
 class RLRunConfig(_Strict):

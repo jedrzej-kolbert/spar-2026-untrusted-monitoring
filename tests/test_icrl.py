@@ -103,6 +103,52 @@ class ScriptedTeam:
         return [episode(reward=reward), episode(reward=reward)]
 
 
+async def test_population_roots_are_independent_and_resume_keeps_lineages(
+    tmp_path: Path,
+) -> None:
+    learner = ScriptedLearner()
+    state_path = tmp_path / "population.json"
+
+    def save_first_generation(state: SearchState) -> None:
+        if state.completed == 3:
+            state.save(state_path)
+
+    history, _ = await run_icrl(
+        learner,
+        ScriptedTeam(),
+        episodes=6,
+        population_size=3,
+        on_state=save_first_generation,
+        try_improve=True,
+    )
+    queries = [
+        p for p in learner.prompts if "<encoder_instructions>" in p[-1]["content"]
+    ]
+    assert len(queries) == 6
+    assert all(len(p) == 2 for p in queries[:3])
+    assert "weak description" in queries[3][1]["content"]
+    assert "strong description" not in queries[3][1]["content"]
+    assert [r.improves_round for r in history[1:]] == [None, None, None, 1, 2, 3]
+    assert all(
+        len(p) == 5 for p in queries[3:]
+    )  # system, own results/reflection, request
+
+    resumed, team = ScriptedLearner(), ScriptedTeam()
+    resumed.strategy_calls = 3
+    state = SearchState.load(state_path)
+    assert state.branches is not None and len(state.branches) == 3
+    actual, _ = await run_icrl(
+        resumed, team, episodes=6, population_size=3, resume=state
+    )
+    assert actual == history
+    assert resumed.prompts == learner.prompts[6:]
+    assert len(team.runs) == 3  # no repeated baseline or roots
+    with pytest.raises(ValueError, match="population_size"):
+        await run_icrl(resumed, team, episodes=6, population_size=2, resume=state)
+    with pytest.raises(ValueError, match="population_size"):
+        await run_icrl(resumed, team, episodes=5, population_size=3)
+
+
 async def test_unclosed_learning_summary_is_retried_once() -> None:
     class UnclosedOnce(ScriptedLearner):
         sent_bad_summary = False
