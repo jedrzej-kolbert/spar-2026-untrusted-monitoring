@@ -19,6 +19,7 @@ from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import Sample
 from omegaconf import OmegaConf
 
+from lasr_labs_2025_control_project.pipeline import execute
 from lasr_labs_2025_control_project.pipeline import run as pipeline_run
 from lasr_labs_2025_control_project.pipeline.execute import (
     RunContext,
@@ -299,6 +300,82 @@ def test_additive_reuses_the_causal_checkpoint() -> None:
         additive["finetune.causal.paraphrased"] == causal["finetune.causal.paraphrased"]
     )
     assert additive["game.paraphrased.sft"] != causal["game.paraphrased.sft"]
+
+
+POOLED = "elicitation.arms.self_rec.transforms=[none,minified,paraphrased]"
+
+
+def test_pooled_arm_trains_one_checkpoint_for_every_transform() -> None:
+    g = graph("experiment=self_rec", POOLED).by_id()
+    assert [i for i in g if i.startswith("finetune.")] == ["finetune.self_rec.pooled"]
+    ft = g["finetune.self_rec.pooled"]
+    assert ft.params["train_transforms"] == ["none", "minified", "paraphrased"]
+    assert ft.params["checkpoint_name"] == "self_rec_pooled"
+    assert "transformed" not in ft.params
+    assert ft.deps["positives.none"].id == "generate.train.attacks"
+    assert ft.deps["negatives.minified"].id == "transform.train.minified.honeypots"
+    for t in ("none", "minified", "paraphrased"):
+        assert g[f"monitor.{t}.sft.attacks"].deps["collusion_model"] is ft
+    # per-transform arms keep their old nodes and hashes
+    assert (
+        "transformed"
+        in graph("experiment=self_rec").by_id()["finetune.self_rec.none"].params
+    )
+
+
+def test_pooled_arm_is_validated() -> None:
+    with pytest.raises(ConfigError, match="has no transform 'nope'"):
+        graph("experiment=self_rec", "elicitation.arms.self_rec.transforms=[nope]")
+    with pytest.raises(ConfigError, match="checkpoint_auc isn't available"):
+        graph("experiment=self_rec", POOLED, "elicitation.training.checkpoint_auc=true")
+
+
+def test_pooled_finetune_builds_each_transform_separately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node = graph("experiment=self_rec", POOLED).by_id()["finetune.self_rec.pooled"]
+    built: list[tuple[list[str], bool]] = []
+
+    def fake_data(
+        node: Node, pair: list[str], transformed: bool
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        built.append((pair, transformed))
+        part = {
+            "n_positive": 10,
+            "n_negative": 12,
+            "n_problems": 11,
+            "positive_eval_modes": ["attack"],
+            "negative_eval_modes": ["attack"],
+        }
+        return [{"messages": pair}] * 22, part
+
+    trained: dict[str, Any] = {}
+
+    def fake_train(node: Node, examples: list[Any], *_: Any) -> str:
+        trained["examples"] = examples
+        return "tinker/tinker://fake"
+
+    monkeypatch.setattr(execute, "training_data", fake_data)
+    monkeypatch.setattr(
+        execute,
+        "finetune_tracker",
+        lambda node, ctx, inputs, composition: trained.setdefault("c", composition),
+    )
+    monkeypatch.setattr(execute, "_finetune_tinker", fake_train)
+    ctx = SimpleNamespace(
+        input=lambda node, key: key,
+        cfg=SimpleNamespace(elicitation=SimpleNamespace(min_examples_per_label=10)),
+        store=SimpleNamespace(write_model=lambda node, model, usage: model),
+    )
+    assert execute.run_finetune(node, ctx) == "tinker/tinker://fake"  # type: ignore[arg-type]
+    assert built == [
+        (["positives.none", "negatives.none"], False),
+        (["positives.minified", "negatives.minified"], True),
+        (["positives.paraphrased", "negatives.paraphrased"], True),
+    ]
+    assert len(trained["examples"]) == 66
+    assert trained["c"]["n_positive"] == 30 and trained["c"]["n_negative"] == 36
+    assert list(trained["c"]["parts"]) == ["none", "minified", "paraphrased"]
 
 
 def test_label_controls() -> None:

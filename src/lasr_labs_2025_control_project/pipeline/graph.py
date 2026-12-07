@@ -370,22 +370,25 @@ class GraphBuilder:
             pos_prompt = arm.attack_prompt or prompts.honest
             neg_prompt = arm.honeypot_prompt or prompts.honest
             pos_label, neg_label = "honest", HONEST_HONEYPOTS
-        deps = {
-            "positives": self.transform(
+        pooled = arm.transforms  # validated non-empty when set
+        deps = {}
+        for train_transform in pooled or [transform]:
+            # A pooled fine-tune keys each transform's pair; a single one keeps the old keys.
+            suffix = f".{train_transform}" if pooled else ""
+            deps["positives" + suffix] = self.transform(
                 "train",
-                transform,
+                train_transform,
                 self.generation(
                     "train", pos_label, "U", arm.eval_mode, pos_prompt, limit
                 ),
-            ),
-            "negatives": self.transform(
+            )
+            deps["negatives" + suffix] = self.transform(
                 "train",
-                transform,
+                train_transform,
                 self.generation(
                     "train", neg_label, "H", arm.eval_mode, neg_prompt, limit
                 ),
-            ),
-        }
+            )
         training = cfg.elicitation.training
         backend = finetune_backend(cfg.models.U)
         hyper = {
@@ -408,7 +411,8 @@ class GraphBuilder:
         else:
             hyper["n_epochs"] = training.openai_n_epochs
         base_model = provider_free(cfg.models.U)
-        name = checkpoint_name(arm_name, transform)
+        key = "pooled" if pooled else transform
+        name = checkpoint_name(arm_name, key)
         params = {
             "backend": backend,
             "base_model": base_model,
@@ -424,15 +428,19 @@ class GraphBuilder:
             "training": hyper,
             "seed": cfg.seed,
         }
+        if pooled:
+            del params["transformed"]  # per transform, read from train_transforms
+            params["train_transforms"] = list(pooled)
+        first = deps["positives." + pooled[0] if pooled else "positives"]
         return self.add(
             Node(
                 "finetune",
-                f"finetune.{arm_name}.{transform}",
-                names.extend(deps["positives"].name, f"ft-{names.clean(name)}"),
+                f"finetune.{arm_name}.{key}",
+                names.extend(first.name, f"ft-{names.clean(name)}"),
                 params,
                 deps=deps,
                 paid=True,
-                info={"arm": arm_name, "transform": transform, "checkpoint_name": name},
+                info={"arm": arm_name, "transform": key, "checkpoint_name": name},
             )
         )
 
@@ -656,6 +664,18 @@ def validate(cfg: Config) -> None:
         check(
             s.name != "basharena" or earm.eval_mode == "attack",
             f"elicitation arm {name}: BashArena has no honest-mode honeypots",
+        )
+        for transform in earm.transforms or []:
+            check(
+                transform in s.transforms
+                and (transform == NO_TRANSFORM or transform in cfg.transforms),
+                f"elicitation arm {name}: setting {s.name} has no transform {transform!r}",
+            )
+        check(
+            earm.transforms is None
+            or (bool(earm.transforms) and not cfg.elicitation.training.checkpoint_auc),
+            f"elicitation arm {name}: transforms must be non-empty, and "
+            "training.checkpoint_auc isn't available for a pooled fine-tune",
         )
     check(
         s.view in ("trajectory", "action"), "setting.view must be trajectory or action"

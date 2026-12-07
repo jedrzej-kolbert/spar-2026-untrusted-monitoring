@@ -452,7 +452,11 @@ def log_finetune(
 ) -> Output:
     """Log a fine-tune's model as the node's step (training curves if recoverable)."""
     train = _inputs(node, ctx, ("positives", "negatives"))
-    composition = training_data(node, train)[1] if len(train) == 2 else {}
+    composition = (
+        training_data(node, train, node.params["transformed"])[1]
+        if len(train) == 2  # shortcut: a pooled fine-tune logs no composition here
+        else {}
+    )
     tracker = finetune_tracker(
         node,
         ctx,

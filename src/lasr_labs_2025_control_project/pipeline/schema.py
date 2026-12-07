@@ -149,6 +149,9 @@ class ElicitationArm:
     honeypot_prompt: Optional[str] = None
     #: "author" (YES = written by U) or "permuted" (labels shuffled; a control)
     labels: str = "author"
+    #: train once on these transforms' data pooled (a general-purpose monitor) and
+    #: use that one checkpoint on every test transform; None = one fine-tune per transform
+    transforms: Optional[list[str]] = None
 
 
 @dataclass
