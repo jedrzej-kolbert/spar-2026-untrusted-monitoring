@@ -455,7 +455,12 @@ class GraphBuilder:
             if arm.rewrite is not None and label == "attacks"
             else None
         )
-        source = self.test_input(source_label, transform, rewrite)
+        scored = m.arms.get(arm.scores_from or "")  # validated to exist when set
+        source = (
+            self.monitor(transform, arm.scores_from, scored, label)
+            if arm.scores_from and scored
+            else self.test_input(source_label, transform, rewrite)
+        )
         deps: dict[str, Node] = {"input": source}
 
         if arm.model.startswith(SFT_PREFIX):
@@ -502,7 +507,11 @@ class GraphBuilder:
                 **untrusted_view,
             },
         }
-        monitors = {name: entries[name] for name in m.monitors}
+        monitors = {
+            name: entries[name]
+            for name in m.monitors
+            if not arm.scores_from or name == "untrusted_collusion"
+        }
         params = {
             "label": label,
             "view": setting.view,
@@ -651,6 +660,20 @@ def validate(cfg: Config) -> None:
                 transform in m.transforms,
                 f"arm {name}: transform {transform!r} isn't in measurement.transforms",
             )
+        source = arms.get(arm.scores_from or "")
+        check(
+            arm.scores_from is None
+            or (
+                source is not None
+                and source.scores_from is None
+                and source.rewrite is None
+                and arm.rewrite is None
+                and source.attacks_label == arm.attacks_label
+                and "untrusted_collusion" in m.monitors
+            ),
+            f"arm {name}: scores_from must name another arm with the same solutions "
+            "(no rewrite, same attacks_label, no scores_from of its own)",
+        )
     for name, earm in cfg.elicitation.arms.items():
         if earm is None:
             continue

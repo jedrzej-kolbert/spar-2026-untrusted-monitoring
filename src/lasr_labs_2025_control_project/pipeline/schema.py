@@ -210,6 +210,9 @@ class MonitorArm:
     transforms: Optional[list[str]] = None
     #: rewrite U's test attacks with this model and prompt first (RL arms)
     rewrite: Optional[RewriteSpec] = None
+    #: score only collusion, on this arm's scored solutions, keeping its other
+    #: monitors' scores (they don't depend on the collusion model), e.g. "base"
+    scores_from: Optional[str] = None
 
 
 @dataclass

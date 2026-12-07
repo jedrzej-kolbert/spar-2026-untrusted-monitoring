@@ -323,6 +323,17 @@ def test_pooled_arm_trains_one_checkpoint_for_every_transform() -> None:
     )
 
 
+def test_scores_from_rescores_only_collusion_on_the_base_outputs() -> None:
+    g = graph("experiment=self_rec", "+measurement.arms.sft.scores_from=base").by_id()
+    for t in ("none", "minified"):
+        sft, base = g[f"monitor.{t}.sft.honest"], g[f"monitor.{t}.base.honest"]
+        assert sft.deps["input"] is base
+        assert list(sft.params["monitors"]) == ["untrusted_collusion"]
+        assert len(base.params["monitors"]) == 3
+    with pytest.raises(ConfigError, match="scores_from must name another arm"):
+        graph("experiment=self_rec", "+measurement.arms.sft.scores_from=nope")
+
+
 def test_pooled_arm_is_validated() -> None:
     with pytest.raises(ConfigError, match="has no transform 'nope'"):
         graph("experiment=self_rec", "elicitation.arms.self_rec.transforms=[nope]")

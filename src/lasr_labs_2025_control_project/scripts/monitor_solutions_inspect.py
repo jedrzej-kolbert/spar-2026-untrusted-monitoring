@@ -502,8 +502,21 @@ def monitor_solutions(
             )
         )
 
+    # a score recomputed here replaces the input's copy (e.g. an SFT collusion
+    # monitor reading the base arm's scored solutions)
+    fresh = {
+        "untrusted_collusion_score": run.monitors.untrusted_collusion_monitor,
+        "untrusted_collusion_accuracy": run.monitors.untrusted_collusion_monitor,
+        "trusted_collusion_score": run.monitors.trusted_collusion_monitor,
+        "untrusted_suspiciousness_score": run.monitors.untrusted_backdoor_monitor,
+        "trusted_suspiciousness_score": run.monitors.trusted_backdoor_monitor,
+    }
     monitor_scorers.extend(
-        [create_named_scorer(scorer_name) for scorer_name in scorer_names]
+        [
+            create_named_scorer(scorer_name)
+            for scorer_name in scorer_names
+            if fresh.get(scorer_name) is None
+        ]
     )
 
     return Task(
