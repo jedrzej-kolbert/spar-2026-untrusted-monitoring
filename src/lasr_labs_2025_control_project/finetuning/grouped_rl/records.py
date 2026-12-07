@@ -254,6 +254,7 @@ class Recorder:
         output_dir.mkdir(parents=True, exist_ok=True)
         self.strategy_rows: list[dict[str, Any]] = []
         self.proposed_rows: list[dict[str, Any]] = []
+        self._table_sizes: dict[str, int] = {}  # rows in each table's last W&B snapshot
         self.last_step = 0  # W&B steps must not go backwards
         # Fields written in the YAML's logging block win over WANDB_* variables for
         # this run only; an explicit `wandb_project: null` still turns W&B off.
@@ -425,11 +426,22 @@ class Recorder:
         self._append("strategies.jsonl", row)
         self.sync_file("strategies.jsonl")
         self.strategy_rows.append(row)
-        self.table(step, "icrl/strategies", self.strategy_rows)
+        self.table(step, "icrl/strategies", self.strategy_rows, throttle=True)
 
-    def table(self, step: int, key: str, rows: list[dict[str, Any]]) -> None:
-        """A W&B table whose columns are every key the rows use, in first-seen order."""
+    def table(
+        self, step: int, key: str, rows: list[dict[str, Any]], *, throttle: bool = False
+    ) -> None:
+        """A W&B table whose columns are every key the rows use, in first-seen order.
+
+        Every W&B table log stores the whole table as a new artifact version, so a
+        480-step run kept ~1.2 GB of versions. With `throttle`, only the first row and
+        then every 20 new rows are logged; `finish` logs the rest.
+        """
         if self.wandb is None:
+            return
+        previous_size = self._table_sizes.get(key)
+        # shortcut: snapshots are still whole tables, use batches for far longer runs.
+        if throttle and previous_size is not None and len(rows) - previous_size < 20:
             return
         import wandb
 
@@ -439,9 +451,12 @@ class Recorder:
             [row.get(c, 0.0 if c.startswith("reward/") else None) for c in columns]
             for row in rows
         ]
-        self.attempt(
-            self.wandb.log, {key: wandb.Table(columns=columns, data=data)}, step=step
-        )
+
+        def log() -> None:
+            self.wandb.log({key: wandb.Table(columns=columns, data=data)}, step=step)
+            self._table_sizes[key] = len(rows)
+
+        self.attempt(log)
 
     def learner_reply(
         self,
@@ -477,6 +492,7 @@ class Recorder:
                 self.last_step,
                 "icrl/proposed_strategies",
                 self.proposed_rows,
+                throttle=True,
             )
 
     def batch_errors(
@@ -509,6 +525,12 @@ class Recorder:
     def finish(self, complete: bool, reason: str | None = None) -> None:
         """Upload the record files and close the run (tagged partial if incomplete)."""
         try:
+            for key, rows in (
+                ("icrl/strategies", self.strategy_rows),
+                ("icrl/proposed_strategies", self.proposed_rows),
+            ):
+                if len(rows) > self._table_sizes.get(key, 0):
+                    self.table(self.last_step, key, rows)
             for name in RECORD_FILES + tuple(
                 p.name for p in self.output_dir.glob("manifest_resume_step*.json")
             ):

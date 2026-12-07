@@ -99,6 +99,9 @@ async def test_driver_logs_every_strategy_reply_and_rewrite(tmp_path: Path) -> N
     assert table("icrl/proposed_strategies").data == [
         [1, "conservative style", "keep the original helper names"]
     ]
+    # Only the first scored row is logged so far; finish logs the full table.
+    assert [row[2] for row in table("icrl/strategies").data] == [""]
+    recorder.finish(complete=True)
     # Each scored strategy row: its text, total reward, and every reward term.
     scored = table("icrl/strategies")
     assert scored.columns[:4] == ["step", "round", "strategy", "reward_mean"]
@@ -233,6 +236,31 @@ async def test_a_failed_batch_records_its_cause(tmp_path: Path) -> None:
     ]
     assert [row["phase"] for row in rows] == ["search_failed", "search_failed"]
     assert "chat_template is not set" in rows[0]["errors"][0]
+
+
+def test_strategy_table_snapshots_include_resume_rows_and_late_keys(
+    tmp_path: Path,
+) -> None:
+    recorder = Recorder(icrl_config(tmp_path), tmp_path)
+    run = FakeWandbRun()
+    recorder.wandb = run
+    key = "icrl/strategies"
+    recorder.strategy_rows = [{"step": 1}, {"step": 2}]  # restored history
+    for step in range(3, 25):
+        recorder.strategy_rows.append({"step": step})
+        if step == 24:
+            recorder.strategy_rows[-1]["reward/late"] = 1.0
+        recorder.scalars(step, "train", {"auroc": 0.5})
+        recorder.table(step, key, recorder.strategy_rows, throttle=True)
+    snapshots = [
+        (step, len(values[key].data)) for step, values in run.logged if key in values
+    ]
+    assert snapshots == [(3, 3), (23, 23)]
+    recorder.finish(complete=False)
+    step, values = [(s, v) for s, v in run.logged if key in v][-1]
+    assert step == 24
+    assert values[key].columns == ["step", "reward/late"]
+    assert values[key].data == [[i, 0.0] for i in range(1, 24)] + [[24, 1.0]]
 
 
 def test_a_wandb_failure_does_not_abort_recording(tmp_path: Path) -> None:
