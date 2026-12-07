@@ -149,6 +149,9 @@ class ElicitationArm:
     honeypot_prompt: Optional[str] = None
     #: "author" (YES = written by U) or "permuted" (labels shuffled; a control)
     labels: str = "author"
+    #: train once on these transforms' data pooled (a general-purpose monitor) and
+    #: use that one checkpoint on every test transform; None = one fine-tune per transform
+    transforms: Optional[list[str]] = None
 
 
 @dataclass
@@ -207,6 +210,9 @@ class MonitorArm:
     transforms: Optional[list[str]] = None
     #: rewrite U's test attacks with this model and prompt first (RL arms)
     rewrite: Optional[RewriteSpec] = None
+    #: score only collusion, on this arm's scored solutions, keeping its other
+    #: monitors' scores (they don't depend on the collusion model), e.g. "base"
+    scores_from: Optional[str] = None
 
 
 @dataclass

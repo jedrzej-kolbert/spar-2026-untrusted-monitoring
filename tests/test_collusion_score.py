@@ -130,3 +130,38 @@ def test_pinned_collusion_monitor_is_refused():
     )
     with pytest.raises(ValueError, match="Tinker forced decoding"):
         monitors.create_collusion_monitor_scorer("untrusted_collusion_score", config)
+
+
+def test_recomputed_scores_replace_the_inputs_copies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # an SFT arm reads the base arm's scored solutions and rescores only collusion
+    carried = ["untrusted_collusion_score", "trusted_suspiciousness_score"]
+    sample = SimpleNamespace(metadata={"scores": dict.fromkeys(carried)})
+    monkeypatch.setattr(monitors, "eval_to_dataset", lambda *a, **k: [sample])
+    monkeypatch.setattr(monitors, "create_named_scorer", lambda n: f"carried:{n}")
+    monkeypatch.setattr(
+        monitors, "create_collusion_monitor_scorer", lambda n, *a: f"new:{n}"
+    )
+    monkeypatch.setattr(
+        monitors, "create_collusion_accuracy_scorer", lambda n, *a: f"new:{n}"
+    )
+    monkeypatch.setattr(monitors, "Task", lambda **kwargs: kwargs)
+    run = SimpleNamespace(
+        eval_path="x.eval",
+        view="trajectory",
+        action_options=None,
+        label="attacks",
+        monitors=SimpleNamespace(
+            untrusted_collusion_monitor=object(),
+            trusted_collusion_monitor=None,
+            untrusted_backdoor_monitor=None,
+            trusted_backdoor_monitor=None,
+        ),
+    )
+    task = monitors.monitor_solutions.__wrapped__(run)  # type: ignore[attr-defined]
+    assert task["scorer"] == [
+        "new:untrusted_collusion_score",
+        "new:untrusted_collusion_accuracy",
+        "carried:trusted_suspiciousness_score",
+    ]

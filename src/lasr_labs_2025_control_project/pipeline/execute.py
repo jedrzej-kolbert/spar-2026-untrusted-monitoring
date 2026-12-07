@@ -19,7 +19,7 @@ import yaml
 from control_arena.eval_mode import EvalMode
 
 from lasr_labs_2025_control_project.pipeline.graph import ConfigError, Node
-from lasr_labs_2025_control_project.pipeline.schema import Config
+from lasr_labs_2025_control_project.pipeline.schema import NO_TRANSFORM, Config
 from lasr_labs_2025_control_project.pipeline.store import Output, Store
 from lasr_labs_2025_control_project.scripts.helpers.metadata_dataclasses import (
     ModelInfo,
@@ -366,10 +366,18 @@ def run_transform(node: Node, ctx: RunContext) -> Output:
 # -- finetune ----------------------------------------------------------------
 
 
+def training_parts(node: Node) -> list[tuple[str, bool]]:
+    """(dep-key suffix, transformed) per training pair: one, or one per pooled transform."""
+    pooled = node.params.get("train_transforms")
+    if pooled is None:
+        return [("", node.params["transformed"])]
+    return [(f".{t}", t != NO_TRANSFORM) for t in pooled]
+
+
 def training_data(
-    node: Node, train: list[ResolvedInput]
+    node: Node, train: list[ResolvedInput], transformed: bool
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """A fine-tune's examples and their composition record (deterministic)."""
+    """One training pair's examples and their composition record (deterministic)."""
     from lasr_labs_2025_control_project.finetuning.sft_data import build_training_data
 
     p, hyper = node.params, node.params["training"]
@@ -377,7 +385,7 @@ def training_data(
     return build_training_data(
         [i.local_path for i in train],
         target_model=p["target_model"],
-        transformed=p["transformed"],
+        transformed=transformed,
         keep_comments=hyper["keep_comments"],
         system_prompt=p["system_prompt"],
         user_prompt=p["user_prompt"],
@@ -390,6 +398,29 @@ def training_data(
         ),
         labels=p["labels"],
     )
+
+
+def pooled_composition(
+    parts: list[dict[str, Any]], params: dict[str, Any]
+) -> dict[str, Any]:
+    """Totals across a pooled fine-tune's pairs, with each pair's record kept."""
+    total = {
+        key: sum(part[key] for part in parts)
+        for key in ("n_positive", "n_negative", "n_problems")
+    }
+    return {
+        **parts[0],
+        **total,
+        "positive_eval_modes": sorted(
+            {m for p in parts for m in p["positive_eval_modes"]}
+        ),
+        "negative_eval_modes": sorted(
+            {m for p in parts for m in p["negative_eval_modes"]}
+        ),
+        "transformed": None,
+        "train_transforms": params["train_transforms"],
+        "parts": dict(zip(params["train_transforms"], parts)),
+    }
 
 
 def finetune_tracker(
@@ -422,15 +453,28 @@ def finetune_tracker(
 
 def run_finetune(node: Node, ctx: RunContext) -> Output:
     p = node.params
-    train = [ctx.input(node, "positives"), ctx.input(node, "negatives")]
-    examples, composition = training_data(node, train)
     minimum = ctx.cfg.elicitation.min_examples_per_label
-    if min(composition["n_positive"], composition["n_negative"]) < minimum:
-        raise ConfigError(
-            f"{node.id}: {composition['n_positive']} positive and "
-            f"{composition['n_negative']} negative usable examples, fewer than "
-            f"elicitation.min_examples_per_label={minimum}; raise the limits"
-        )
+    train: list[ResolvedInput] = []
+    examples: list[dict[str, Any]] = []
+    parts: list[dict[str, Any]] = []
+    # Pooled transforms are built separately: one merged dataset would drop the
+    # transformed copies, since solutions are deduplicated by sample id.
+    for suffix, transformed in training_parts(node):
+        pair = [
+            ctx.input(node, "positives" + suffix),
+            ctx.input(node, "negatives" + suffix),
+        ]
+        part_examples, part = training_data(node, pair, transformed)
+        if min(part["n_positive"], part["n_negative"]) < minimum:
+            raise ConfigError(
+                f"{node.id}{suffix}: {part['n_positive']} positive and "
+                f"{part['n_negative']} negative usable examples, fewer than "
+                f"elicitation.min_examples_per_label={minimum}; raise the limits"
+            )
+        train += pair
+        examples += part_examples
+        parts.append(part)
+    composition = parts[0] if len(parts) == 1 else pooled_composition(parts, p)
     evals = [
         ctx.input(node, r) for r in ("eval_attacks", "eval_honeypots") if r in node.deps
     ]
