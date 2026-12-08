@@ -36,6 +36,34 @@ PINNED_PREFIX = "pinned/"
 # which plain sampling doesn't need. novita/fp8, the earlier pin, and streamlake/fp8
 # no longer serve this model (OpenRouter endpoint list, 2026-12-03).
 OPENROUTER_PINS: dict[str, tuple[str, dict[str, Any]]] = {
+    # Stronger trusted monitors (coreweave endpoints, OpenRouter list 2026-12-08).
+    "qwen/qwen3.6-35b-a3b": (
+        "Qwen/Qwen3.6-35B-A3B",
+        {
+            "only": ["coreweave/fp8"],
+            "quantizations": ["fp8"],
+            "allow_fallbacks": False,
+            "require_parameters": True,
+        },
+    ),
+    "openai/gpt-oss-120b": (
+        "openai/gpt-oss-120b",
+        {
+            "only": ["coreweave/fp4"],
+            "quantizations": ["fp4"],
+            "allow_fallbacks": False,
+            "require_parameters": True,
+        },
+    ),
+    "moonshotai/kimi-k2.6": (
+        "moonshotai/Kimi-K2.6",
+        {
+            "only": ["coreweave/fp4"],
+            "quantizations": ["fp4"],
+            "allow_fallbacks": False,
+            "require_parameters": True,
+        },
+    ),
     "deepseek/deepseek-v4.1-flash": (
         "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144",
         {

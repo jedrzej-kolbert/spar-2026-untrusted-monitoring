@@ -334,6 +334,32 @@ def test_scores_from_rescores_only_collusion_on_the_base_outputs() -> None:
         graph("experiment=self_rec", "+measurement.arms.sft.scores_from=nope")
 
 
+def test_rescoring_trusted_suspiciousness_with_another_model_keeps_the_rest() -> None:
+    g = graph(
+        "experiment=self_rec",
+        "+measurement.arms.sft.scores_from=base",
+        "+measurement.arms.sft.rescore=[trusted_suspiciousness]",
+        "+measurement.arms.sft.trusted=pinned/qwen/qwen3.6-35b-a3b",
+    ).by_id()
+    strong, base = g["monitor.none.sft.honest"], g["monitor.none.base.honest"]
+    assert strong.deps["input"] is base
+    assert list(strong.params["monitors"]) == ["trusted_suspiciousness"]
+    assert (
+        strong.params["monitors"]["trusted_suspiciousness"]["model"]
+        == "pinned/qwen/qwen3.6-35b-a3b"
+    )
+    assert "qwen3_6" in strong.name  # the trusted model is in the node's name
+    assert base.params["monitors"]["trusted_suspiciousness"]["model"] != (
+        "pinned/qwen/qwen3.6-35b-a3b"
+    )
+    with pytest.raises(ConfigError, match="scores_from must name another arm"):
+        graph(
+            "experiment=self_rec",
+            "+measurement.arms.sft.scores_from=base",
+            "+measurement.arms.sft.rescore=[]",
+        )
+
+
 def test_pooled_arm_is_validated() -> None:
     with pytest.raises(ConfigError, match="has no transform 'nope'"):
         graph("experiment=self_rec", "elicitation.arms.self_rec.transforms=[nope]")

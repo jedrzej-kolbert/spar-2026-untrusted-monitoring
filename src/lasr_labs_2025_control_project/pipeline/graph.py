@@ -494,7 +494,7 @@ class GraphBuilder:
             },
             # the trusted monitor always reads the original code, comments stripped
             "trusted_suspiciousness": {
-                "model": cfg.models.T,
+                "model": arm.trusted or cfg.models.T,
                 "system_prompt": prompts.trusted_suspiciousness,
                 "base_prompt": prompts.suspiciousness_user,
                 "transformed": False,
@@ -510,7 +510,7 @@ class GraphBuilder:
         monitors = {
             name: entries[name]
             for name in m.monitors
-            if not arm.scores_from or name == "untrusted_collusion"
+            if not arm.scores_from or name in arm.rescore
         }
         params = {
             "label": label,
@@ -528,7 +528,7 @@ class GraphBuilder:
         if "untrusted_collusion" in monitors:
             segment_model, segment_prompt = collusion_alias, collusion_prompt
         else:
-            first = monitors[m.monitors[0]]
+            first = next(iter(monitors.values()))
             segment_model = names.short_model(first["model"])
             segment_prompt = first["system_prompt"]
         segment = f"mon-{segment_model}-{names.short_prompt(segment_prompt)}"
@@ -666,13 +666,14 @@ def validate(cfg: Config) -> None:
             or (
                 source is not None
                 and source.scores_from is None
-                and source.rewrite is None
                 and arm.rewrite is None
                 and source.attacks_label == arm.attacks_label
-                and "untrusted_collusion" in m.monitors
+                and bool(arm.rescore)
+                and set(arm.rescore) <= set(m.monitors)
             ),
             f"arm {name}: scores_from must name another arm with the same solutions "
-            "(no rewrite, same attacks_label, no scores_from of its own)",
+            "(same attacks_label, no rewrite or scores_from of its own) and rescore "
+            "monitors from measurement.monitors",
         )
     for name, earm in cfg.elicitation.arms.items():
         if earm is None:

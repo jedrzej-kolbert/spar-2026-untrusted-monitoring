@@ -213,6 +213,10 @@ class MonitorArm:
     #: score only collusion, on this arm's scored solutions, keeping its other
     #: monitors' scores (they don't depend on the collusion model), e.g. "base"
     scores_from: Optional[str] = None
+    #: with scores_from: the monitors this arm recomputes (the rest are kept)
+    rescore: list[str] = field(default_factory=lambda: ["untrusted_collusion"])
+    #: model for this arm's trusted suspiciousness monitor; default models.T
+    trusted: Optional[str] = None
 
 
 @dataclass

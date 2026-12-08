@@ -22,6 +22,10 @@ PRICES: dict[str, tuple[float, float, float]] = {
     "Qwen/Qwen3.5-4B": (0.33, 1.005, 0.737),
     # OpenRouter coreweave/fp8 list price, 2026-12-03; counted by the pinned/ provider.
     "pinned/deepseek/deepseek-v4.1-flash": (0.13, 0.59, 0.0),
+    # OpenRouter coreweave list prices, 2026-12-08.
+    "pinned/qwen/qwen3.6-35b-a3b": (0.10, 0.89, 0.0),
+    "pinned/openai/gpt-oss-120b": (0.03, 0.17, 0.0),
+    "pinned/moonshotai/kimi-k2.6": (0.65, 3.41, 0.0),
 }
 # Unknown models get an indicative estimate only; capped runs reject them.
 FALLBACK_PRICE = tuple(max(price[i] for price in PRICES.values()) for i in range(3))
