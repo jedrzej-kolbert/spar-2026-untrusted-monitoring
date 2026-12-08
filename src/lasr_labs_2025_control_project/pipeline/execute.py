@@ -598,7 +598,8 @@ def monitor_tracker(node: Node, ctx: RunContext, source: ResolvedInput) -> Stage
             },
         },
         tags=[p["label"], *ctx.condition_tags(node)],
-        inputs=[source],
+        inputs=[source]
+        + ([ctx.input(node, "trusted_scores")] if "trusted_scores" in node.deps else []),
         models=list(models.values()),
     )
 
@@ -630,6 +631,11 @@ def run_monitor(node: Node, ctx: RunContext) -> Output:
         monitors=RunMonitors(**configs),
         view=p["view"],
         action_options=ActionViewOptions(**action) if action else None,
+        trusted_scores_from=(
+            ctx.input(node, "trusted_scores").local_path
+            if "trusted_scores" in node.deps
+            else None
+        ),
     )
     tracker = monitor_tracker(node, ctx, source)
     monitor(
@@ -653,6 +659,7 @@ def game_tracker(
         node,
         config={
             "condition": p["condition"],
+            "trusted_monitor": node.info["trusted"],
             "variants": p["variants"],
             "game_parameters": p["game"],
             "regeneration_cutoffs": p["regeneration_cutoffs"],
@@ -661,7 +668,7 @@ def game_tracker(
             "bootstrap_replicates": p["bootstrap"]["replicates"],
             "bootstrap_ci": p["bootstrap"]["ci"],
         },
-        tags=list(p["condition"].values()),
+        tags=[*p["condition"].values(), f"T={node.info['trusted']}"],
         inputs=list(inputs.values()),
     )
 

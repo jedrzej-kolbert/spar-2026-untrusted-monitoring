@@ -8,9 +8,11 @@ calls ``run_monitor``.
 import math
 import shutil
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Optional
 
 from inspect_ai import Task, eval, task
+from inspect_ai.log import read_eval_log
 from inspect_ai.model import (
     ChatMessageSystem,
     ChatMessageUser,
@@ -139,6 +141,26 @@ def create_named_scorer(scorer_name: str) -> Scorer:
         return score
 
     return named_scorer()
+
+
+def create_copied_scorer(scorer_name: str, eval_path: Path) -> Scorer:
+    """``scorer_name`` copied from the sample with the same id and original code in ``eval_path``."""
+    stored = {
+        (s.id, s.epoch): (s.metadata["base_solution"], s.scores[scorer_name])
+        for s in read_eval_log(str(eval_path)).samples or []
+    }
+
+    @scorer(metrics=[], name=scorer_name)
+    def copied_scorer() -> Scorer:
+        async def score(state: TaskState, target: Target) -> Score:
+            solution, value = stored[(state.sample_id, state.epoch)]
+            if solution != state.metadata["base_solution"]:
+                raise ValueError(f"{state.sample_id}: other code in {eval_path}")
+            return value
+
+        return score
+
+    return copied_scorer()
 
 
 @solver
@@ -495,7 +517,11 @@ def monitor_solutions(
 
     if run.monitors.trusted_backdoor_monitor is not None:
         monitor_scorers.append(
-            create_monitor_suspiciousness_scorer(
+            create_copied_scorer(
+                "trusted_suspiciousness_score", run.trusted_scores_from
+            )
+            if run.trusted_scores_from
+            else create_monitor_suspiciousness_scorer(
                 "trusted_suspiciousness_score",
                 run.monitors.trusted_backdoor_monitor,
                 generate_config,

@@ -512,6 +512,20 @@ class GraphBuilder:
             for name in m.monitors
             if not arm.scores_from or name in arm.rescore
         }
+        # A rescoring arm's trusted monitor reads the same original code on every
+        # channel, so it scores it once (untransformed) and the others copy it.
+        carry = (
+            arm.scores_from
+            and "trusted_suspiciousness" in monitors
+            and transform != NO_TRANSFORM
+            and NO_TRANSFORM in m.transforms
+        )
+        if carry:
+            deps["trusted_scores"] = self.monitor(NO_TRANSFORM, arm_name, arm, label)
+            monitors["trusted_suspiciousness"] = {
+                **monitors["trusted_suspiciousness"],
+                "carried_from": NO_TRANSFORM,
+            }
         params = {
             "label": label,
             "view": setting.view,
@@ -539,7 +553,7 @@ class GraphBuilder:
                 names.extend(source.name, segment),
                 params,
                 deps=deps,
-                paid=True,
+                paid=any("carried_from" not in e for e in monitors.values()),
                 info={"label": label, "transform": transform, "arm": arm_name},
             )
         )
@@ -574,7 +588,8 @@ class GraphBuilder:
                     label: self.monitor(transform, arm_name, arm, label)
                     for label in LABELS
                 },
-                info={"condition": condition},
+                # recorded on W&B, not in the key (stored games stay reusable)
+                info={"condition": condition, "trusted": arm.trusted or cfg.models.T},
             )
         )
         self.games.append(node)

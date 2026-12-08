@@ -128,6 +128,8 @@ class MonitorRunConfig(RunConfig):
     monitors: RunMonitors
     view: str = TRAJECTORY_VIEW
     action_options: Optional[ActionViewOptions] = None
+    #: an eval of the same samples whose trusted suspiciousness scores are copied
+    trusted_scores_from: Optional[Path] = None
 
 
 # Prompt registry - populated at module level
