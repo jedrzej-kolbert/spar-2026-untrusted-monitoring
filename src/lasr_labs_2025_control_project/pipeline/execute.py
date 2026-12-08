@@ -599,7 +599,9 @@ def monitor_tracker(node: Node, ctx: RunContext, source: ResolvedInput) -> Stage
         },
         tags=[p["label"], *ctx.condition_tags(node)],
         inputs=[source]
-        + ([ctx.input(node, "trusted_scores")] if "trusted_scores" in node.deps else []),
+        + (
+            [ctx.input(node, "trusted_scores")] if "trusted_scores" in node.deps else []
+        ),
         models=list(models.values()),
     )
 
