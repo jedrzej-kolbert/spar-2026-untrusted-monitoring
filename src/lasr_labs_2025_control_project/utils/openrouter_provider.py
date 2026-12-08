@@ -35,6 +35,9 @@ PINNED_PREFIX = "pinned/"
 # of Tinker on working attacks (PR #140, 2026-11-28). It returned no logprobs then,
 # which plain sampling doesn't need. novita/fp8, the earlier pin, and streamlake/fp8
 # no longer serve this model (OpenRouter endpoint list, 2026-12-03).
+#: models whose reasoning can't be disabled (OpenRouter rejects ``enabled: false``)
+ALWAYS_REASONING = {"openai/gpt-oss-120b"}
+
 OPENROUTER_PINS: dict[str, tuple[str, dict[str, Any]]] = {
     # Stronger trusted monitors (coreweave endpoints, OpenRouter list 2026-12-08).
     "qwen/qwen3.6-35b-a3b": (
@@ -127,8 +130,13 @@ def pinned() -> type[ModelAPI]:
             params = super().completion_params(config, tools)
             extra = params.setdefault("extra_body", {})
             extra["top_k"] = 0 if config.top_k is None else config.top_k  # 0 = off
-            # TinkerAPI always renders the chat template with enable_thinking=False.
-            extra["reasoning"] = {"enabled": False}
+            # TinkerAPI always renders the chat template with enable_thinking=False;
+            # gpt-oss can't switch reasoning off, so it gets the lowest effort.
+            extra["reasoning"] = (
+                {"effort": "low"}
+                if self.model_name in ALWAYS_REASONING
+                else {"enabled": False}
+            )
             return params
 
         async def generate(
