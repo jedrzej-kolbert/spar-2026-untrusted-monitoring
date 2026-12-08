@@ -146,16 +146,19 @@ def create_named_scorer(scorer_name: str) -> Scorer:
 def create_copied_scorer(scorer_name: str, eval_path: Path) -> Scorer:
     """``scorer_name`` copied from the sample with the same id and original code in ``eval_path``."""
     stored = {
-        (s.id, s.epoch): (s.metadata["base_solution"], s.scores[scorer_name])
+        (s.id, s.epoch): (s.metadata["base_solution"], s.scores[scorer_name], s.store)
         for s in read_eval_log(str(eval_path)).samples or []
     }
 
     @scorer(metrics=[], name=scorer_name)
     def copied_scorer() -> Scorer:
         async def score(state: TaskState, target: Target) -> Score:
-            solution, value = stored[(state.sample_id, state.epoch)]
+            solution, value, source = stored[(state.sample_id, state.epoch)]
             if solution != state.metadata["base_solution"]:
                 raise ValueError(f"{state.sample_id}: other code in {eval_path}")
+            # the game reads the store (as the scorer that ran T leaves it), not Score
+            for key in (scorer_name, f"{scorer_name}_metadata"):
+                store().set(key, source[key])
             return value
 
         return score

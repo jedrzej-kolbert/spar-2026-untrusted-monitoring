@@ -524,7 +524,7 @@ class GraphBuilder:
             deps["trusted_scores"] = self.monitor(NO_TRANSFORM, arm_name, arm, label)
             monitors["trusted_suspiciousness"] = {
                 **monitors["trusted_suspiciousness"],
-                "carried_from": NO_TRANSFORM,
+                "copied_from": NO_TRANSFORM,
             }
         params = {
             "label": label,
@@ -553,7 +553,7 @@ class GraphBuilder:
                 names.extend(source.name, segment),
                 params,
                 deps=deps,
-                paid=any("carried_from" not in e for e in monitors.values()),
+                paid=any("copied_from" not in e for e in monitors.values()),
                 info={"label": label, "transform": transform, "arm": arm_name},
             )
         )

@@ -355,7 +355,7 @@ def test_rescoring_trusted_suspiciousness_with_another_model_keeps_the_rest() ->
     # other channels copy the untransformed channel's scores instead of calling T
     para = g["monitor.paraphrased.sft.honest"]
     assert para.deps["trusted_scores"] is strong and not para.paid
-    assert para.params["monitors"]["trusted_suspiciousness"]["carried_from"] == "none"
+    assert para.params["monitors"]["trusted_suspiciousness"]["copied_from"] == "none"
     assert strong.paid and "trusted_scores" not in strong.deps
     assert g["game.none.sft"].info["trusted"] == "pinned/qwen/qwen3.6-35b-a3b"
     with pytest.raises(ConfigError, match="scores_from must name another arm"):
