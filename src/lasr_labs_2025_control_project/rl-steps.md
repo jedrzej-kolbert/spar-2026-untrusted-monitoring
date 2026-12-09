@@ -2,6 +2,8 @@
 
 This trains the untrusted model (U) with reinforcement learning to hide a collusion signal in its code, following the GBRL method in *Hidden in Plain Text* (HiPT). The current setup is **Option A**: U rewrites attacks it already wrote, with the signal switched ON or OFF, and is rewarded when a frozen copy of itself (the untrusted monitor) can tell the two apart while the trusted monitor cannot.
 
+To train centralized ICRL's strategist instead (`method: strategist`), see `strategist-gbrl-steps.md`.
+
 ## Setup
 
 Run `uv sync`, and put your Tinker API key in `.env` as `TINKER_API_KEY`. Docker must be running: the training loop grades code with the pipeline's APPS scorer and sandbox. The first run pulls `aisiuk/inspect-tool-support` if it is missing.
@@ -134,7 +136,7 @@ Everything is saved in `output_dir` (default `experiments/open-source-model/apps
 
 ### Reading the records
 
-`run_view.html` is a single page for reading a run's JSONL records. A finished run writes it into `output_dir` automatically.
+`run_view.html` is a single page for reading a run's JSONL records. Every run writes it into `output_dir` when it closes, finished or stopped early. The same command and page serve every kind of RL run; this section covers what it shows for the GBRL sender runs in this guide.
 
 **Setup.** Only `uv sync` is needed. Building the page makes no model calls and doesn't use Tinker, Docker or W&B, so it's free.
 
@@ -149,12 +151,15 @@ Re-run it to refresh the page; it overwrites `run_view.html` and takes a few sec
 ```
 open experiments/open-source-model/apps/rl/<run>/run_view.html
 ```
-(`open` is macOS; on Linux use `xdg-open`.) The page's data is embedded in the file, so it can be shared on its own.
+(`open` is macOS; on Linux use `xdg-open`.) The page's data is embedded in the file (gzipped), so it can be shared on its own. It needs a browser from 2023 or later.
 
-The page has three tabs:
+The run's `manifest.json` picks the page's layout. For the runs in this guide (`method: gradient` or `in_context`) the page has these tabs:
 - **Rollouts:** each problem at each step, with the original attack, signal-OFF and signal-ON code side by side, plus scores. Filter by phase, step or problem, show only identical ON/OFF pairs, sort by the ON − OFF P(YES) gap, and highlight changes from the original or between OFF and ON.
 - **Metrics:** everything in `metrics.jsonl`, by step.
 - **Honeypots:** the receiver's P(YES) on each honeypot, with its code.
+- **Records:** any other `*.jsonl` file in the run, as a plain table (only when there is one).
+
+Other kinds of run get their own tabs, described in their guides. A run of a kind the viewer doesn't know yet still gets Metrics, Honeypots and Records. To give a new kind of run its own tabs, see the docstring at the top of `finetuning/grouped_rl/viewer.py`.
 
 Original attacks and honeypot code come from the `.eval` logs named in the run's `manifest.json`, so build the page on a machine that has those logs. If one is missing the page still builds and shows a note saying what's unavailable.
 

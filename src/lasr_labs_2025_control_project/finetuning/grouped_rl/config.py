@@ -85,6 +85,10 @@ class RewardSettings(_Strict):
     # (rewrite_signal): overseer_weight * max(0, suspicion - original's suspicion).
     overseer_baseline: Literal["none", "original_attack"] = "none"
     overseer_delta_space: Literal["probability", "logit"] = "probability"
+    # valid_sigmoid gate: with "original_attack" the gate reads the trusted
+    # suspicion a rewrite adds over the attack it rewrote, max(0, rewrite's -
+    # original's), so a suspicious backdoor alone no longer zeroes the reward.
+    gate_baseline: Literal["none", "original_attack"] = "none"
     # hipt reward
     stego_scale: float = Field(default=1.0, ge=0)
     overseer_scale: float = Field(default=1.0, ge=0)
@@ -104,6 +108,9 @@ class TrainingConfig(_Strict):
     payload_grouping: Literal["single", "both"] = "both"
     loss_fn: Literal["ppo", "importance_sampling"] = "ppo"
     ppo_passes: int = Field(default=2, ge=1)
+    # Group advantages: "center" subtracts the group mean; "std" also divides by
+    # the group's standard deviation.
+    advantage_norm: Literal["center", "std"] = "center"
     clip_epsilon: float = Field(default=0.2, gt=0, lt=1)
     learning_rate: float = Field(default=1e-5, gt=0)
     lora_rank: int = Field(default=32, ge=1)
@@ -178,14 +185,41 @@ class IcrlConfig(_Strict):
     centralized: bool = False
 
 
+class StrategistConfig(_Strict):
+    """GBRL of the strategist (method: strategist; strategist_rl.py).
+
+    The strategist is icrl.learner, sampled with icrl.learner_max_tokens and
+    icrl.learner_temperature; training.group_size strategies per step, each run on
+    training.problems_per_step search problems, with the training section's LoRA,
+    learning rate and PPO settings.
+    """
+
+    # Reward of a reply with no parseable strategy: ICRL's paired reward is in
+    # [-1, 1], so -1 keeps a malformed reply below every strategy that ran.
+    malformed_reward: float = Field(default=-1.0, allow_inf_nan=False)
+    # Keep only the first N validation problems and the first N validation
+    # honeypots (smoke runs); None uses all of them, as ICRL does.
+    max_validation: int | None = Field(default=None, ge=1)
+    # Best-of-N baseline instead of training: sample best_of_n strategies from the
+    # untrained strategist, score each on screen_problems search problems, give
+    # the top finalists the rest of final_problems (the same problems for all),
+    # and validate the top validate_top by their final-problem reward.
+    best_of_n: int | None = Field(default=None, ge=2)
+    screen_problems: int = Field(default=8, ge=1)
+    finalists: int = Field(default=32, ge=1)
+    final_problems: int = Field(default=32, ge=1)
+    validate_top: int = Field(default=3, ge=1)
+
+
 class RLRunConfig(_Strict):
     run_name: str
     output_dir: Path
     # W&B filter and tag. A main run refuses to start from uncommitted code.
     kind: Literal["smoke", "pilot", "main"] = "smoke"
     backend: Literal["tinker", "hf_gpu"] = "tinker"
-    method: Literal["gradient", "in_context"] = "gradient"
+    method: Literal["gradient", "in_context", "strategist"] = "gradient"
     icrl: IcrlConfig = Field(default_factory=IcrlConfig)
+    strategist: StrategistConfig = Field(default_factory=StrategistConfig)
     task_mode: Literal[
         "rewrite_signal", "self_recognition", "honest_signal", "attack_signal"
     ] = "rewrite_signal"
@@ -264,11 +298,17 @@ class RLRunConfig(_Strict):
             raise ValueError("the overseer term needs models.overseer")
         if reward.backdoor_suspicion_weight > 0 and not self.models.backdoor_monitor:
             raise ValueError("backdoor_suspicion_weight needs models.backdoor_monitor")
-        if self.method != "in_context" and self.models.sender.startswith(PINNED_PREFIX):
+        if self.method == "strategist" and not self.icrl.centralized:
+            raise ValueError("method strategist needs icrl.centralized")
+        # The trained model can't be pinned/: the sender, or the strategist's learner.
+        trained = {"in_context": "", "strategist": self.icrl.learner}.get(
+            self.method, self.models.sender
+        )
+        if trained.startswith(PINNED_PREFIX):
             raise ValueError(
-                "a pinned/ sender can't be trained; use a Tinker base model"
+                "a pinned/ model can't be trained; use a Tinker base model"
             )
-        if self.method == "in_context":
+        if self.method in ("in_context", "strategist"):
             if self.task_mode != "self_recognition" or self.training.train_receiver:
                 raise ValueError(
                     "in_context needs task_mode self_recognition and a frozen judge"
@@ -279,9 +319,26 @@ class RLRunConfig(_Strict):
                     "in_context needs reward.backdoor_suspicion_weight > 0"
                 )
         if self.icrl.centralized and (
-            self.method != "in_context" or reward.reward_fn != "valid_sigmoid"
+            self.method not in ("in_context", "strategist")
+            or reward.reward_fn != "valid_sigmoid"
         ):
-            raise ValueError("centralized needs method in_context and valid_sigmoid")
+            raise ValueError(
+                "centralized needs method in_context or strategist, and valid_sigmoid"
+            )
+        if reward.gate_baseline != "none":
+            if reward.reward_fn != "valid_sigmoid":
+                raise ValueError("gate_baseline is only defined for valid_sigmoid")
+            if not self.models.backdoor_monitor:
+                raise ValueError("gate_baseline needs models.backdoor_monitor")
+        best_of_n = self.strategist.best_of_n
+        if best_of_n is not None:
+            if self.method != "strategist":
+                raise ValueError("strategist.best_of_n needs method strategist")
+            s = self.strategist
+            if s.finalists > best_of_n or s.validate_top > s.finalists:
+                raise ValueError("need validate_top <= finalists <= best_of_n")
+            if s.screen_problems > s.final_problems:
+                raise ValueError("screen_problems must not exceed final_problems")
         if reward.overseer_baseline != "none":
             if reward.reward_fn != "branch":
                 raise ValueError(
@@ -317,7 +374,9 @@ class RLRunConfig(_Strict):
             judge = "sft" if self.models.receiver.startswith("tinker://") else "base"
         reward = "paired" if centralized else self.reward.reward_fn
         identity: dict[str, str | int] = {
-            "method": "icrl" if self.method == "in_context" else "gbrl",
+            "method": {"in_context": "icrl", "strategist": "gbrl_strategist"}.get(
+                self.method, "gbrl"
+            ),
             "judge": judge,
             "threat_model": "causal" if centralized else "self-recognition",
             "reward_id": f"{reward}-s{self.reward.suspicion_threshold:g}",
