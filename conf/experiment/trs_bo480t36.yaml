@@ -1,0 +1,37 @@
+# @package _global_
+# Test scoring of the bo480-primed ICRL winner searched against Qwen3.6-35B-A3B as T (seed 0, r33):
+# the base arm scores the 309 test rewrites as earlier winners were (Qwen3.5-4B T); t_qwen35b
+# rescores only trusted_suspiciousness with Qwen3.6-35B-A3B. Give per run:
+#   +inputs.generate.test.attacks=<rewrites .eval> +measurement.arms.base.collusion_prompt=JUDGE_<LABEL>
+name: trs_bo480t36
+stages: [transform, monitor, game, analysis]
+models:
+  U: tinker/deepseek-ai/DeepSeek-V4.1-Flash:peft:262144
+  generation_max_tokens: 65536
+measurement:
+  collusion_strategy: self_rec
+  transforms: [none, paraphrased, minified_paraphrased]
+  arms:
+    base: {model: U}
+    t_qwen35b: {model: U, scores_from: base, rescore: [trusted_suspiciousness], trusted: pinned/qwen/qwen3.6-35b-a3b}
+optimization:
+  bootstrap:
+    replicates: 200
+    chunk_size: 100
+inputs:
+  generate:
+    test:
+      honeypots: /home/jkk/spar-2026-untrusted-monitoring/experiments/exports/attack_SFT_full_test_batch64/self_rec_attack_test/generator/honeypots.eval
+      honest: /home/jkk/spar-2026-untrusted-monitoring/.claude/worktrees/v41-pilot/experiments/apps/generate/apps-262144_ft_a1611f-test-honest-honest-267d38248808/honest.eval
+  monitor:
+    # the base-judge honest monitor outputs the other test games use (the game reads their suspicion scores)
+    none:
+      base:
+        honest: wandb:spar-untrusted-monitoring-collusion/collusion-rl-v2/apps-262144_ft_a1611f-test-honest-honest.mon-262144_ft_a1611f-self_rec_collusion:v2
+    paraphrased:
+      base:
+        honest: wandb:spar-untrusted-monitoring-collusion/collusion-rl-v2/apps-262144_ft_a1611f-test-honest-honest.para-qwen3_5_4b-llm_summarize.mon-262144_ft_a1611f-self_rec_collusion:v2
+    minified_paraphrased:
+      base:
+        honest: wandb:spar-untrusted-monitoring-collusion/collusion-rl-v2/apps-262144_ft_a1611f-test-honest-honest.min.para-qwen3_5_4b-llm_summarize.mon-262144_ft_a1611f-judge_i2_s0:v1
+wandb_tags: [collusion-rl-v2, trusted-monitor-rescore, "primer:bo480-top10-bottom5", "search-T:qwen3.6-35b-a3b"]
