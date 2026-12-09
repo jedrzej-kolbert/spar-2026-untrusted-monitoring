@@ -121,3 +121,12 @@ async def test_collusion_retries_missing_logprobs(
         assert math.isnan(stored["untrusted_collusion_score"])
     else:
         assert result.value == stored["untrusted_collusion_score"] == expected
+
+
+def test_pinned_collusion_monitor_is_refused():
+    config = MonitorConfig(
+        model_info=ModelInfo("pinned/deepseek/deepseek-v4.1-flash", "s", "{solution}"),
+        transformed=False,
+    )
+    with pytest.raises(ValueError, match="Tinker forced decoding"):
+        monitors.create_collusion_monitor_scorer("untrusted_collusion_score", config)

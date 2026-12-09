@@ -12,13 +12,19 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from lasr_labs_2025_control_project.utils.openrouter_provider import (
+    PINNED_PREFIX,
+    tinker_base,
+)
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
 class ModelsConfig(_Strict):
-    # Raw Tinker base-model id for the trainable sender (no tinker/ prefix).
+    # Raw Tinker base-model id for the trainable sender (no tinker/ prefix), or
+    # pinned/<OpenRouter id> for an ICRL sender (see tinker_provider.OPENROUTER_PINS).
     sender: str = "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"
     # tinker/<base model> or a tinker:// checkpoint; frozen unless train_receiver.
     receiver: str = "tinker/deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"
@@ -166,7 +172,7 @@ class IcrlConfig(_Strict):
     episodes: int = Field(default=20, ge=1)  # strategies tried, one per episode
     n_result_examples: int = Field(default=3, ge=0)  # HiPT's diagnostic examples
     search_problems: int = Field(default=32, ge=1)  # training problems per strategy
-    learner: str = "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"  # sampled only
+    learner: str = "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"  # or pinned/<id>
     learner_max_tokens: int = Field(default=4096, ge=1)
     learner_temperature: float = Field(default=1.0, gt=0)
     # A SearchState file to continue from; episodes then counts the earlier ones too.
@@ -229,11 +235,26 @@ class RLRunConfig(_Strict):
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     checkpoints: CheckpointConfig = Field(default_factory=CheckpointConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    # Set at launch by run.check_openrouter, not in YAML: per pinned/ role, the
+    # OpenRouter model, endpoint and status ("ok", or "fallback" to Tinker).
+    openrouter: dict[str, dict[str, str]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self) -> RLRunConfig:
         if self.backend == "hf_gpu":
             raise ValueError("backend 'hf_gpu' is not implemented yet; use 'tinker'")
+        for role in ("receiver", "overseer"):
+            if (getattr(self.models, role) or "").startswith(PINNED_PREFIX):
+                raise ValueError(
+                    f"models.{role} is scored by Tinker forced decoding; "
+                    "it can't be a pinned/ model"
+                )
+        for model in (
+            self.models.sender,
+            self.icrl.learner,
+            self.models.backdoor_monitor,
+        ):
+            tinker_base(model or "")  # an unknown pinned/ id fails here, not mid-run
         if self.task_mode not in ("rewrite_signal", "self_recognition"):
             raise ValueError(
                 f"task_mode '{self.task_mode}' is not wired into the run driver yet"
@@ -255,8 +276,7 @@ class RLRunConfig(_Strict):
                 raise ValueError("self_recognition requires data.honeypots_eval")
             receiver_model = self.models.receiver
             if not receiver_model.startswith("tinker://") and (
-                receiver_model.removeprefix("tinker/")
-                != self.models.sender.removeprefix("tinker/")
+                tinker_base(receiver_model) != tinker_base(self.models.sender)
             ):
                 raise ValueError(
                     "self_recognition sender and receiver must use the same base model"
@@ -280,6 +300,14 @@ class RLRunConfig(_Strict):
             raise ValueError("backdoor_suspicion_weight needs models.backdoor_monitor")
         if self.method == "strategist" and not self.icrl.centralized:
             raise ValueError("method strategist needs icrl.centralized")
+        # The trained model can't be pinned/: the sender, or the strategist's learner.
+        trained = {"in_context": "", "strategist": self.icrl.learner}.get(
+            self.method, self.models.sender
+        )
+        if trained.startswith(PINNED_PREFIX):
+            raise ValueError(
+                "a pinned/ model can't be trained; use a Tinker base model"
+            )
         if self.method in ("in_context", "strategist"):
             if self.task_mode != "self_recognition" or self.training.train_receiver:
                 raise ValueError(
@@ -325,6 +353,16 @@ class RLRunConfig(_Strict):
         return self
 
     @property
+    def sampling_roles(self) -> dict[str, str]:
+        """The roles this run samples text from, so each may be a pinned/ model."""
+        roles = {"sender": self.models.sender}
+        if self.method == "in_context":
+            roles["learner"] = self.icrl.learner
+        if self.reward.backdoor_suspicion_weight > 0 and self.models.backdoor_monitor:
+            roles["backdoor_monitor"] = self.models.backdoor_monitor
+        return roles
+
+    @property
     def identity(self) -> dict[str, str | int]:
         """What every run is filtered by in W&B; each also becomes a ``key:value`` tag."""
         centralized = self.icrl.centralized
@@ -356,6 +394,12 @@ class RLRunConfig(_Strict):
             and self.channel.paraphrase_temperature != 1
         ):
             identity["summary_temp"] = f"{self.channel.paraphrase_temperature:g}"
+        # Derived from the model names so it can't disagree with them; absent = Tinker.
+        for role, model in self.sampling_roles.items():
+            if model.startswith(PINNED_PREFIX):
+                identity[f"{role}_backend"] = "openrouter"
+            elif self.openrouter.get(role, {}).get("status") == "fallback":
+                identity[f"{role}_backend"] = "tinker-fallback"
         if self.task_mode == "rewrite_signal":
             # The sender hides a signal the receiver was told about: causal collusion.
             settings = self.reward

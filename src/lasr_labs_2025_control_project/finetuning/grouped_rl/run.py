@@ -19,12 +19,18 @@ import json
 import logging
 import sys
 import time
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import click
 
 from lasr_labs_2025_control_project import tracking
 from lasr_labs_2025_control_project.utils.config_loader import get_prompt_by_name
+from lasr_labs_2025_control_project.utils.openrouter_provider import (
+    OPENROUTER_PINS,
+    PINNED_PREFIX,
+    tinker_base,
+)
 
 from .channels import MonitorViewChannel
 from .config import RLRunConfig, load_rl_config
@@ -108,9 +114,9 @@ def load_tasks(config: RLRunConfig) -> Tasks:
         )
         assert data.honeypots_eval is not None
         negatives = read_generator_eval(data.honeypots_eval)
-        sender_model = config.models.sender.removeprefix("tinker/")
+        sender_model = tinker_base(config.models.sender)
         if any(
-            not sample.model or sample.model.removeprefix("tinker/") == sender_model
+            not sample.model or tinker_base(sample.model) == sender_model
             for sample in negatives
         ):
             raise ValueError(
@@ -231,7 +237,7 @@ async def build_trainer(
     resume_state: str | None = None,
     strategy: StrategyBox | None = None,
 ) -> tuple[GroupedRLTrainer, Any]:
-    """The trainer and the concrete Tinker sender (for checkpointing).
+    """The trainer and its concrete sender (a Tinker sender is checkpointed).
 
     With ``strategy`` (ICRL), the sender's system prompt ends with the box's text.
     """
@@ -261,7 +267,18 @@ async def build_trainer(
             signal_labels=labels,
         )
 
-    if strategy is not None:
+    if strategy is not None and config.models.sender.startswith(PINNED_PREFIX):
+        from .icrl_adapters import InspectSender
+
+        sender = InspectSender(
+            config.models.sender,
+            allow_paid=True,
+            messages_fn=with_strategy(messages_fn, strategy),
+            temperature=training.temperature,
+            max_tokens=training.max_tokens,
+        )
+        reference = None
+    elif strategy is not None:
         import tinker
 
         from .tinker_backend import TinkerSender
@@ -342,6 +359,67 @@ async def build_trainer(
     return trainer, sender
 
 
+async def check_openrouter(config: RLRunConfig) -> None:
+    """Try each pinned/ role with a short call; one that fails falls back to Tinker.
+
+    Only at launch: switching mid-run would mix backends within one run. The
+    outcome goes to ``config.openrouter``, so the manifest and W&B record it.
+    """
+    from inspect_ai.model import GenerateConfig, get_model
+
+    for role, model in config.sampling_roles.items():
+        if not model.startswith(PINNED_PREFIX):
+            continue
+        openrouter_id = model[len(PINNED_PREFIX) :]
+        entry = {
+            "model": openrouter_id,
+            "provider": ",".join(OPENROUTER_PINS[openrouter_id][1]["only"]),
+        }
+        try:
+            output = await get_model(model).generate(
+                "Reply with OK.",
+                config=GenerateConfig(max_tokens=5, max_retries=3, timeout=60),
+            )
+            if output.stop_reason == "content_filter" or not output.completion.strip():
+                raise RuntimeError(f"no answer (stop_reason={output.stop_reason})")
+            entry["status"] = "ok"
+        except Exception as exc:
+            # The backdoor monitor takes Inspect names; the sender and learner raw ids.
+            fallback = ("tinker/" if role == "backdoor_monitor" else "") + tinker_base(
+                model
+            )
+            entry |= {
+                "status": "fallback",
+                "tinker_model": fallback,
+                "error": f"{type(exc).__name__}: {exc}"[:300],
+            }
+            click.echo(
+                f"WARNING: {model} unavailable ({entry['error']}); "
+                f"the {role} falls back to Tinker {fallback}",
+                err=True,
+            )
+            if role == "learner":
+                config.icrl.learner = fallback
+            else:
+                setattr(config.models, role, fallback)
+        config.openrouter[role] = entry
+    if config.icrl.resume_state and config.openrouter:
+        # The resumed search's scores must come from the backends it started on.
+        manifest = Path(config.icrl.resume_state).parent / "manifest.json"
+        if not manifest.exists():
+            raise FileNotFoundError(
+                f"resuming a pinned/ run needs {manifest} to check its backends"
+            )
+        old = json.loads(manifest.read_text())["config"]
+        old_models = old["models"] | {"learner": old["icrl"]["learner"]}
+        now = config.sampling_roles
+        then = {role: old_models.get(role) for role in now}
+        if then != now:
+            raise ValueError(
+                f"resume would switch backends {then} -> {now}; start a fresh search"
+            )
+
+
 async def train(
     config: RLRunConfig,
     allow_paid: bool,
@@ -373,6 +451,8 @@ async def train(
     train_tasks, validation = tasks.train, tasks.validation
     split = tasks.split_record()
     (output_dir / "split.json").write_text(json.dumps(split, indent=2))
+    if allow_paid:
+        await check_openrouter(config)  # before the manifest, so both record it
     manifest = {
         "run_name": config.run_name,
         "run": config.identity,
@@ -430,19 +510,27 @@ async def train(
     if box is not None:
         import tinker
 
-        from .icrl_adapters import TinkerLearner
+        from .icrl_adapters import InspectLearner, TinkerLearner
 
-        sampler = tinker.ServiceClient().create_sampling_client(
-            base_model=config.icrl.learner
-        )
-        learner = TinkerLearner(
-            sampler,
-            sampler.get_tokenizer(),
-            allow_paid=True,
-            max_tokens=config.icrl.learner_max_tokens,
-            temperature=config.icrl.learner_temperature,
-            max_context_tokens=config.training.max_context_tokens,
-        )
+        if config.icrl.learner.startswith(PINNED_PREFIX):
+            learner: InspectLearner | TinkerLearner = InspectLearner(
+                config.icrl.learner,
+                allow_paid=True,
+                max_tokens=config.icrl.learner_max_tokens,
+                temperature=config.icrl.learner_temperature,
+            )
+        else:
+            sampler = tinker.ServiceClient().create_sampling_client(
+                base_model=config.icrl.learner
+            )
+            learner = TinkerLearner(
+                sampler,
+                sampler.get_tokenizer(),
+                allow_paid=True,
+                max_tokens=config.icrl.learner_max_tokens,
+                temperature=config.icrl.learner_temperature,
+                max_context_tokens=config.training.max_context_tokens,
+            )
         recorder = open_recorder(
             config, code, parity, allow_unlinked, manifest.get("resumed_from")
         )
