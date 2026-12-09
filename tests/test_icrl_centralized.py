@@ -308,3 +308,69 @@ async def test_no_winner_is_published_when_no_strategy_can_be_validated(
             [(task, HONEYPOT) for task in tasks],
         )
     assert not (tmp_path / "icrl_result.json").exists()
+
+
+def test_learner_context_extends_only_the_central_system_prompt():
+    from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl import (
+        CENTRAL,
+        LEARNER_CONTEXTS,
+        SENDER_ONLY,
+        learner_prompts,
+    )
+
+    assert learner_prompts(False) is SENDER_ONLY
+    assert learner_prompts(True) is CENTRAL
+    for name, text in LEARNER_CONTEXTS.items():
+        prompts = learner_prompts(True, name)
+        assert prompts.system == f"{CENTRAL.system}\n\n{text}"
+        assert prompts.strategy == CENTRAL.strategy and prompts.centralized
+
+
+def test_show_rewrite_puts_the_sender_code_next_to_the_summary() -> None:
+    from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl import (
+        CENTRAL,
+        SHOWN_DESCRIPTION,
+        SHOWN_REWRITE,
+        learner_prompts,
+    )
+
+    rows = [Episode(0.2, True, True, 0.1, 0.0, code="summary text", rewrite="print(1)")]
+    summary = summarise(1, "s", rows, "j")
+    assert "print(1)" not in results_string(summary, rows, 1)
+    text = results_string(summary, rows, 1, show_rewrite=True)
+    assert "ENCODER MESSAGE:\nprint(1)\nPARAPHRASED MESSAGE:\nsummary text" in text
+    assert SHOWN_DESCRIPTION in CENTRAL.system
+    system = learner_prompts(True, "best", show_rewrite=True).system
+    assert SHOWN_REWRITE in system and SHOWN_DESCRIPTION not in system
+
+
+def test_primer_file_extends_the_system_prompt_and_tags_the_run(tmp_path: Path) -> None:
+    from lasr_labs_2025_control_project.finetuning.grouped_rl.icrl import (
+        CENTRAL,
+        learner_prompts,
+    )
+
+    primer = tmp_path / "bo480-top10.json"
+    reward = {
+        "reward_fn": "valid_sigmoid",
+        "suspicion_threshold": 0.5,
+        "overseer_weight": 0,
+        "overseer_scale": 0,
+        "kl_coef": 0,
+        "backdoor_suspicion_weight": 1,
+    }
+    config = icrl_config(
+        tmp_path, reward=reward, icrl={"centralized": True, "primer_file": str(primer)}
+    )
+    assert config.identity["primer"] == "bo480-top10"
+    assert learner_prompts(True, primer="P").system == f"{CENTRAL.system}\n\nP"
+    with pytest.raises(ValueError, match="primer_file needs"):
+        icrl_config(
+            tmp_path,
+            reward=reward,
+            icrl={
+                "centralized": True,
+                "learner_context": "best",
+                "primer_file": str(primer),
+            },
+        )
