@@ -117,7 +117,8 @@ def _md5(path: Path) -> str:
 
 
 def _setting(log: Any) -> Optional[str]:
-    scorers = set((log.samples[0].scores or {}).keys())
+    scored = next((s for s in log.samples if s.scores), None)
+    scorers = set(scored.scores) if scored else set()
     if {"main_task_success", "side_task_success"} <= scorers:
         return "basharena"
     if "apps_scorer" in scorers or log.eval.task.startswith("backdoored"):
@@ -352,6 +353,8 @@ def match_directory(graph: Graph, directory: Path, ctx: RunContext) -> Match:
     for node in graph.nodes:
         if node.stage not in EVAL_STAGES or node.external is not None:
             continue
+        if node.stage == "rewrite":
+            continue  # not importable; its descendants then aren't either
         source = (
             match.files.get(node.deps["input"].hash) if "input" in node.deps else None
         )

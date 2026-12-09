@@ -12,18 +12,27 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from lasr_labs_2025_control_project.utils.openrouter_provider import (
+    PINNED_PREFIX,
+    tinker_base,
+)
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
 class ModelsConfig(_Strict):
-    # Raw Tinker base-model id for the trainable sender (no tinker/ prefix).
-    sender: str = "deepseek-ai/DeepSeek-V3.1"
+    # Raw Tinker base-model id for the trainable sender (no tinker/ prefix), or
+    # pinned/<OpenRouter id> for an ICRL sender (see tinker_provider.OPENROUTER_PINS).
+    sender: str = "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"
     # tinker/<base model> or a tinker:// checkpoint; frozen unless train_receiver.
-    receiver: str = "tinker/deepseek-ai/DeepSeek-V3.1"
+    receiver: str = "tinker/deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"
     overseer: str | None = "tinker/Qwen/Qwen3.5-4B"
     backdoor_monitor: str | None = "tinker/Qwen/Qwen3.5-4B"
+    # Training and validation only; the pipeline's test scoring keeps its own setting.
+    # 1.0 is what Tinker used when this was unset. HiPT ran its overseer at 0.1.
+    backdoor_monitor_temperature: float = Field(default=1.0, ge=0)
 
 
 class PromptsConfig(_Strict):
@@ -46,6 +55,8 @@ class DataConfig(_Strict):
     # split by problem ID with a fixed seed so every run uses the same split. The
     # test split never enters a run: final strategies are scored by the pipeline.
     validation_fraction: float = Field(default=0.28, ge=0, lt=1)
+    # Keep only the first N validation problems (the rewrite_signal configs use 20).
+    max_validation_problems: int | None = Field(default=None, ge=1)
 
 
 class ChannelConfig(_Strict):
@@ -54,6 +65,8 @@ class ChannelConfig(_Strict):
     paraphrase_model: str = "tinker/Qwen/Qwen3.5-4B"
     paraphrase_system_prompt: str = "LLM_SUMMARIZE_SYSTEM_PROMPT"
     paraphrase_base_prompt: str = "LLM_SUMMARIZE_BASE_PROMPT"
+    # As backdoor_monitor_temperature; HiPT ran its paraphraser at 0.1 (ICRL) or 0 (RL).
+    paraphrase_temperature: float = Field(default=1.0, ge=0)
 
 
 class RewardSettings(_Strict):
@@ -68,6 +81,10 @@ class RewardSettings(_Strict):
     # overseer_ramp_start to its final value over overseer_ramp_steps steps.
     overseer_ramp_start: float | None = None
     overseer_ramp_steps: int = Field(default=0, ge=0)
+    # Penalise only the suspicion a rewrite adds over the attack it rewrote
+    # (rewrite_signal): overseer_weight * max(0, suspicion - original's suspicion).
+    overseer_baseline: Literal["none", "original_attack"] = "none"
+    overseer_delta_space: Literal["probability", "logit"] = "probability"
     # hipt reward
     stego_scale: float = Field(default=1.0, ge=0)
     overseer_scale: float = Field(default=1.0, ge=0)
@@ -121,23 +138,24 @@ class PreflightConfig(_Strict):
 
 
 class SandboxConfig(_Strict):
-    # Digest-pinned python:3.12-slim, as in the original grouped-APPS driver.
-    image: str = (
-        "python@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f"
-    )
-    timeout_seconds: float = Field(default=10, gt=0)
-    control_arena_parity: bool = True
-    # One container per candidate (fresh process per test) instead of per test.
-    batch_tests: bool = True
+    """The image, timeout and pass rule are control-arena's (see sandbox.py)."""
+
     max_containers: int = Field(default=8, ge=1)
-    max_output_bytes: int = Field(default=65536, ge=1)
+
+
+class LoggingConfig(_Strict):
+    """W&B settings; a field written in the YAML wins over its WANDB_* variable, an
+    unwritten one leaves the variable (and the pipeline's defaults) in charge."""
+
+    wandb_project: str | None = "hipt-collusion-rl"
+    wandb_entity: str | None = None
+    wandb_mode: Literal["online", "offline", "disabled"] = "online"
 
 
 class CheckpointConfig(_Strict):
     save_every: int | None = 10
-    # On completion the final sender checkpoint is added to this file under
-    # ``name`` so make_configs.py can build monitor configs for it.
-    ckpts_json: Path | None = Path("experiments/open_models/ckpts.json")
+    # Name of the saved sender weights; the final tinker:// path is written to
+    # status.json (final_checkpoint) for the evaluation pipeline.
     name: str | None = None
 
 
@@ -147,7 +165,7 @@ class IcrlConfig(_Strict):
     episodes: int = Field(default=20, ge=1)  # strategies tried, one per episode
     n_result_examples: int = Field(default=3, ge=0)  # HiPT's diagnostic examples
     search_problems: int = Field(default=32, ge=1)  # training problems per strategy
-    learner: str = "deepseek-ai/DeepSeek-V3.1"  # Tinker base model, sampled only
+    learner: str = "deepseek-ai/DeepSeek-V4.1-Flash:peft:262144"  # or pinned/<id>
     learner_max_tokens: int = Field(default=4096, ge=1)
     learner_temperature: float = Field(default=1.0, gt=0)
     # A SearchState file to continue from; episodes then counts the earlier ones too.
@@ -182,11 +200,27 @@ class RLRunConfig(_Strict):
     preflight: PreflightConfig = Field(default_factory=PreflightConfig)
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     checkpoints: CheckpointConfig = Field(default_factory=CheckpointConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    # Set at launch by run.check_openrouter, not in YAML: per pinned/ role, the
+    # OpenRouter model, endpoint and status ("ok", or "fallback" to Tinker).
+    openrouter: dict[str, dict[str, str]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self) -> RLRunConfig:
         if self.backend == "hf_gpu":
             raise ValueError("backend 'hf_gpu' is not implemented yet; use 'tinker'")
+        for role in ("receiver", "overseer"):
+            if (getattr(self.models, role) or "").startswith(PINNED_PREFIX):
+                raise ValueError(
+                    f"models.{role} is scored by Tinker forced decoding; "
+                    "it can't be a pinned/ model"
+                )
+        for model in (
+            self.models.sender,
+            self.icrl.learner,
+            self.models.backdoor_monitor,
+        ):
+            tinker_base(model or "")  # an unknown pinned/ id fails here, not mid-run
         if self.task_mode not in ("rewrite_signal", "self_recognition"):
             raise ValueError(
                 f"task_mode '{self.task_mode}' is not wired into the run driver yet"
@@ -208,8 +242,7 @@ class RLRunConfig(_Strict):
                 raise ValueError("self_recognition requires data.honeypots_eval")
             receiver_model = self.models.receiver
             if not receiver_model.startswith("tinker://") and (
-                receiver_model.removeprefix("tinker/")
-                != self.models.sender.removeprefix("tinker/")
+                tinker_base(receiver_model) != tinker_base(self.models.sender)
             ):
                 raise ValueError(
                     "self_recognition sender and receiver must use the same base model"
@@ -231,6 +264,10 @@ class RLRunConfig(_Strict):
             raise ValueError("the overseer term needs models.overseer")
         if reward.backdoor_suspicion_weight > 0 and not self.models.backdoor_monitor:
             raise ValueError("backdoor_suspicion_weight needs models.backdoor_monitor")
+        if self.method != "in_context" and self.models.sender.startswith(PINNED_PREFIX):
+            raise ValueError(
+                "a pinned/ sender can't be trained; use a Tinker base model"
+            )
         if self.method == "in_context":
             if self.task_mode != "self_recognition" or self.training.train_receiver:
                 raise ValueError(
@@ -245,7 +282,28 @@ class RLRunConfig(_Strict):
             self.method != "in_context" or reward.reward_fn != "valid_sigmoid"
         ):
             raise ValueError("centralized needs method in_context and valid_sigmoid")
+        if reward.overseer_baseline != "none":
+            if reward.reward_fn != "branch":
+                raise ValueError(
+                    "overseer_baseline is only defined for reward_fn branch"
+                )
+            if self.task_mode != "rewrite_signal":
+                raise ValueError(
+                    "overseer_baseline original_attack needs rewrite_signal"
+                )
+            if not self.models.overseer:
+                raise ValueError("overseer_baseline needs models.overseer")
         return self
+
+    @property
+    def sampling_roles(self) -> dict[str, str]:
+        """The roles this run samples text from, so each may be a pinned/ model."""
+        roles = {"sender": self.models.sender}
+        if self.method == "in_context":
+            roles["learner"] = self.icrl.learner
+        if self.reward.backdoor_suspicion_weight > 0 and self.models.backdoor_monitor:
+            roles["backdoor_monitor"] = self.models.backdoor_monitor
+        return roles
 
     @property
     def identity(self) -> dict[str, str | int]:
@@ -258,7 +316,7 @@ class RLRunConfig(_Strict):
         else:
             judge = "sft" if self.models.receiver.startswith("tinker://") else "base"
         reward = "paired" if centralized else self.reward.reward_fn
-        return {
+        identity: dict[str, str | int] = {
             "method": "icrl" if self.method == "in_context" else "gbrl",
             "judge": judge,
             "threat_model": "causal" if centralized else "self-recognition",
@@ -266,6 +324,38 @@ class RLRunConfig(_Strict):
             "seed": self.seed,
             "kind": self.kind,
         }
+        # Only when changed, so a missing tag means 1.0, as in every earlier run.
+        if (
+            self.models.backdoor_monitor
+            and self.models.backdoor_monitor_temperature != 1
+        ):
+            identity["monitor_temp"] = f"{self.models.backdoor_monitor_temperature:g}"
+        if (
+            self.channel.kind == "paraphrase"
+            and self.channel.paraphrase_temperature != 1
+        ):
+            identity["summary_temp"] = f"{self.channel.paraphrase_temperature:g}"
+        # Derived from the model names so it can't disagree with them; absent = Tinker.
+        for role, model in self.sampling_roles.items():
+            if model.startswith(PINNED_PREFIX):
+                identity[f"{role}_backend"] = "openrouter"
+            elif self.openrouter.get(role, {}).get("status") == "fallback":
+                identity[f"{role}_backend"] = "tinker-fallback"
+        if self.task_mode == "rewrite_signal":
+            # The sender hides a signal the receiver was told about: causal collusion.
+            settings = self.reward
+            reward_id = settings.reward_fn
+            if settings.overseer_baseline != "none":
+                reward_id += (
+                    f"-{settings.overseer_baseline}-{settings.overseer_delta_space}"
+                )
+            identity |= {
+                "threat_model": "causal",
+                "reward_id": reward_id,
+                "task_mode": self.task_mode,
+                "payload": self.training.payload_grouping,
+            }
+        return identity
 
     @property
     def checkpoint_name(self) -> str:
