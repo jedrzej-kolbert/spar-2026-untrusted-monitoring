@@ -488,7 +488,7 @@ class GraphBuilder:
                 "remove_comments": not action,
             },
             "untrusted_suspiciousness": {
-                "model": cfg.models.U,
+                "model": cfg.models.U_suspicion or cfg.models.U,
                 "system_prompt": prompts.suspiciousness[transform],
                 "base_prompt": prompts.suspiciousness_user,
                 **untrusted_view,

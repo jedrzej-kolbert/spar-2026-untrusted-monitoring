@@ -50,6 +50,7 @@ from lasr_labs_2025_control_project.finetuning.grouped_rl.tinker_backend import 
 from lasr_labs_2025_control_project.settings.setting import AppsSetting
 from lasr_labs_2025_control_project.tracking import StageRun
 from lasr_labs_2025_control_project.utils import tinker_provider  # noqa: F401  (registers tinker/ provider)
+from lasr_labs_2025_control_project.utils import openrouter_provider  # noqa: F401  (registers pinned/ provider)
 from lasr_labs_2025_control_project.utils.config_loader import get_prompt_by_name
 from lasr_labs_2025_control_project.utils.utils import check_sample_is_valid
 

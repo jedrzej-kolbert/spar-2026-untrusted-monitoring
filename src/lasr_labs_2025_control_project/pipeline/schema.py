@@ -43,6 +43,8 @@ class ModelsConfig:
     U: str = MISSING
     T: str = MISSING
     H: str = MISSING
+    #: U's plain-text suspicion monitor, when sampled elsewhere (e.g. pinned/); None uses U
+    U_suspicion: Optional[str] = None
     #: completion cap for generation; None keeps the provider default
     generation_max_tokens: Optional[int] = None
 
