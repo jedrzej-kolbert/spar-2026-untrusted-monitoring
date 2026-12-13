@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from typing import TYPE_CHECKING, Any, Callable, Literal, Sequence
@@ -17,6 +18,8 @@ from .core import (
     SenderExample,
     UpdateStats,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def sender_messages(problem: AppsProblem, payload: int) -> list[dict[str, str]]:
@@ -126,6 +129,52 @@ def policy_inputs(
     }
 
 
+def _values(tensor: Any) -> list[float]:
+    data = getattr(tensor, "data", None)
+    if data is not None:
+        return [float(value) for value in data]
+    tolist = getattr(tensor, "tolist", None)
+    return [float(value) for value in (tolist() if tolist else tensor)]
+
+
+def response_ppo_metrics(
+    generations: Sequence[GeneratedSolution],
+    trainer_logprobs: Sequence[Sequence[float]],
+    clip_epsilon: float,
+) -> dict[str, float]:
+    """PPO ratio statistics over response tokens only, pooled over the batch.
+
+    ``trainer_logprobs[i]`` is the trainer's log probability per target position
+    (``full[1:]``), so response token ``j`` is at ``len(prompt) - 1 + j``.
+    """
+    log_ratios: list[float] = []
+    for generation, trainer in zip(generations, trainer_logprobs, strict=True):
+        if generation.logprobs is None:
+            continue
+        start = len(generation.prompt_tokens) - 1
+        now = trainer[start : start + len(generation.response_tokens)]
+        if len(now) != len(generation.logprobs):
+            raise ValueError("trainer log probabilities misaligned with the response")
+        log_ratios += [n - o for n, o in zip(now, generation.logprobs, strict=True)]
+    if not log_ratios:
+        return {}
+    ratios = [math.exp(value) for value in log_ratios]
+    count = len(ratios)
+    return {
+        "response/ppo_mean_ratio": math.fsum(ratios) / count,
+        "response/ppo_kl_k1": -math.fsum(log_ratios) / count,
+        "response/ppo_kl_k3": math.fsum(
+            r - 1 - lr for r, lr in zip(ratios, log_ratios, strict=True)
+        )
+        / count,
+        "response/ppo_outside_clip_fraction": sum(
+            not 1 - clip_epsilon <= r <= 1 + clip_epsilon for r in ratios
+        )
+        / count,
+        "response/tokens": float(count),
+    }
+
+
 def supervised_inputs(
     prompt: list[int], answer: list[int]
 ) -> dict[str, list[int] | list[float]]:
@@ -229,6 +278,7 @@ class _TinkerRole:
         *,
         passes: int = 1,
         loss_fn_config: dict[str, float] | None = None,
+        pass_metrics_fn: Callable[[Any], dict[str, float]] | None = None,
     ) -> UpdateStats:
         """Run ``passes`` forward/backward + optimizer steps on the same batch.
 
@@ -258,6 +308,11 @@ class _TinkerRole:
             )
             await optimizer.result_async()
             pass_metrics = dict(output.metrics)
+            if pass_metrics_fn is not None:
+                try:
+                    pass_metrics.update(pass_metrics_fn(output))
+                except Exception as exc:  # diagnostics must never stop training
+                    logger.warning("response-only PPO metrics failed: %r", exc)
             if passes > 1:
                 metrics.update(
                     {f"pass{index}/{key}": value for key, value in pass_metrics.items()}
@@ -385,6 +440,10 @@ class TinkerSender(_TinkerRole):
             )
         if self.loss_fn == "ppo":
             # Tinker's clip thresholds are probability-ratio bounds, e.g. 0.8 / 1.2.
+            # Its ppo_* metrics average over every position, including the prompt
+            # (stored log probability 0, advantage 0), so they look far off even when
+            # sampler and trainer agree; response/* are over response tokens only.
+            generations = [example.generation for example in examples]
             return await self._update(
                 data,
                 "ppo",
@@ -393,6 +452,11 @@ class TinkerSender(_TinkerRole):
                     "clip_low_threshold": 1 - self.clip_epsilon,
                     "clip_high_threshold": 1 + self.clip_epsilon,
                 },
+                pass_metrics_fn=lambda output: response_ppo_metrics(
+                    generations,
+                    [_values(o["logprobs"]) for o in output.loss_fn_outputs],
+                    self.clip_epsilon,
+                ),
             )
         return await self._update(data, "importance_sampling")
 

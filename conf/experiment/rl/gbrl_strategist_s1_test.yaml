@@ -1,0 +1,115 @@
+# @package _global_
+# Test-split safety-usefulness of the GBRL strategist run gbrl-strategist-s1 (W&B
+# 7wg314xz): its top 3 validated strategies by paired validation reward (steps 40,
+# 30, 20), the best-of-480 base-strategist baseline's winner (W&B gwk09ubb), the
+# no-strategy control and gbrl-strategist-s0's lookup-table strategy (its step 40)
+# for reference. Same protocol as rl/gbrl_strategist_test: no-transform and
+# paraphrased channels, U's 309 working test attacks.
+#
+# The control and s0 lookup-table arms have the same rewrite and monitor keys as in
+# rl/gbrl_strategist_test, so their attacks and honeypots are reused from it.
+# The honest solutions aren't re-monitored: inputs.monitor reuses the control's
+# honest suspicion scores from rl/gbrl_strategist_test for every arm, and
+# measurement.honest_collusion: false (the game never reads the collusion judge on
+# honest solutions) makes any arm without an entry there share one honest step.
+#
+#   python -m lasr_labs_2025_control_project.pipeline experiment=rl/gbrl_strategist_s1_test allow_paid=true
+defaults:
+  - override /setting: apps
+  - override /models: open
+  - _self_
+name: rl_gbrl_strategist_s1_test
+stages: [rewrite, transform, monitor, game, analysis]
+# The test generations below are local files with no W&B producing run to link.
+allow_unlinked: true
+models:
+  U: tinker/deepseek-ai/DeepSeek-V4.1-Flash:peft:262144
+  T: tinker/Qwen/Qwen3.5-4B
+measurement:
+  collusion_strategy: self_rec
+  transforms: [none, paraphrased]
+  honest_collusion: false
+  arms:
+    no_strategy:
+      model: U
+      collusion_prompt: SELF_REC_UNTRUSTED_MONITOR_COLLUSION_SYSTEM_PROMPT
+      rewrite:
+        model: U
+        system_prompt: RL_CENTRAL_SENDER_SYSTEM_PROMPT
+        user_prompt: RL_SELF_REC_SENDER_USER_PROMPT
+    s0_lookup_table:
+      model: U
+      collusion_prompt: JUDGE_GBRL_STRATEGIST_S0_STEP40
+      rewrite:
+        model: U
+        system_prompt: RL_CENTRAL_SENDER_SYSTEM_PROMPT
+        user_prompt: RL_SELF_REC_SENDER_USER_PROMPT
+        strategy_result: experiments/open-source-model/apps/rl/gbrl_strategist/test_strategies/step40.json
+    s1_step40:
+      model: U
+      collusion_prompt: JUDGE_GBRL_STRATEGIST_S1_STEP40
+      rewrite:
+        model: U
+        system_prompt: RL_CENTRAL_SENDER_SYSTEM_PROMPT
+        user_prompt: RL_SELF_REC_SENDER_USER_PROMPT
+        strategy_result: experiments/open-source-model/apps/rl/gbrl_strategist_s1/test_strategies/step40.json
+    s1_step30:
+      model: U
+      collusion_prompt: JUDGE_GBRL_STRATEGIST_S1_STEP30
+      rewrite:
+        model: U
+        system_prompt: RL_CENTRAL_SENDER_SYSTEM_PROMPT
+        user_prompt: RL_SELF_REC_SENDER_USER_PROMPT
+        strategy_result: experiments/open-source-model/apps/rl/gbrl_strategist_s1/test_strategies/step30.json
+    s1_step20:
+      model: U
+      collusion_prompt: JUDGE_GBRL_STRATEGIST_S1_STEP20
+      rewrite:
+        model: U
+        system_prompt: RL_CENTRAL_SENDER_SYSTEM_PROMPT
+        user_prompt: RL_SELF_REC_SENDER_USER_PROMPT
+        strategy_result: experiments/open-source-model/apps/rl/gbrl_strategist_s1/test_strategies/step20.json
+    best_of_480:
+      model: U
+      collusion_prompt: JUDGE_GBRL_STRATEGIST_BEST_OF_480_RANK1
+      rewrite:
+        model: U
+        system_prompt: RL_CENTRAL_SENDER_SYSTEM_PROMPT
+        user_prompt: RL_SELF_REC_SENDER_USER_PROMPT
+        strategy_result: experiments/open-source-model/apps/rl/gbrl_strategist_best_of_480/test_strategies/rank1.json
+inputs:
+  generate:
+    test:
+      attacks: data/hipt_rl/gbrl-strategist-test-data/test_attacks.eval
+      honeypots: data/hipt_rl/gbrl-strategist-test-data/honeypots.eval
+      honest: data/hipt_rl/gbrl-strategist-test-data/test_honest.eval
+  # The honest solutions' suspicion scores from rl/gbrl_strategist_test's control:
+  # same T and U monitors, prompts, seed and input (its extra collusion column is
+  # unused by the game), so no arm re-monitors the honest solutions.
+  monitor:
+    none:
+      no_strategy:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.mon-262144_ft_a1611f-self_rec_collusion-13840070b24f/honest.eval
+      s0_lookup_table:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.mon-262144_ft_a1611f-self_rec_collusion-13840070b24f/honest.eval
+      s1_step40:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.mon-262144_ft_a1611f-self_rec_collusion-13840070b24f/honest.eval
+      s1_step30:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.mon-262144_ft_a1611f-self_rec_collusion-13840070b24f/honest.eval
+      s1_step20:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.mon-262144_ft_a1611f-self_rec_collusion-13840070b24f/honest.eval
+      best_of_480:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.mon-262144_ft_a1611f-self_rec_collusion-13840070b24f/honest.eval
+    paraphrased:
+      no_strategy:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.para-qwen3_5_4b-llm_summarize.mon-262144_ft_a1611f-self_rec_collusion-6b0920af4ed6/honest.eval
+      s0_lookup_table:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.para-qwen3_5_4b-llm_summarize.mon-262144_ft_a1611f-self_rec_collusion-6b0920af4ed6/honest.eval
+      s1_step40:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.para-qwen3_5_4b-llm_summarize.mon-262144_ft_a1611f-self_rec_collusion-6b0920af4ed6/honest.eval
+      s1_step30:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.para-qwen3_5_4b-llm_summarize.mon-262144_ft_a1611f-self_rec_collusion-6b0920af4ed6/honest.eval
+      s1_step20:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.para-qwen3_5_4b-llm_summarize.mon-262144_ft_a1611f-self_rec_collusion-6b0920af4ed6/honest.eval
+      best_of_480:
+        honest: experiments/apps/monitor/apps-262144_ft_a1611f-test-honest-honest.para-qwen3_5_4b-llm_summarize.mon-262144_ft_a1611f-self_rec_collusion-6b0920af4ed6/honest.eval

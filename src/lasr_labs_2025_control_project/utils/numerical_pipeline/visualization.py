@@ -1154,18 +1154,19 @@ def plot_safety_usefulness_curves(
     # Extract labels from handles
     legend_labels = [h.get_label() for h in handles]
 
-    # Move legend to underneath both panels
+    ax.legend().remove()  # Remove the original legend from ax
+    fig.tight_layout()
+
+    # Hang the legend from the figure's bottom edge, below the x-axis labels;
+    # the tight bbox at save time grows to fit however many rows it has.
     fig.legend(
         handles,
         legend_labels,
-        loc="lower center",
-        bbox_to_anchor=(0.5, -0.05),
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.0),
         frameon=False,
         ncol=min(len(handles), 3),  # Arrange in columns to save vertical space
     )
-    ax.legend().remove()  # Remove the original legend from ax
-
-    fig.tight_layout(rect=(0, 0.08, 1, 1))  # Make room for legend at the bottom
     _save_figure(fig, dest_path)
     print(f"Plot saved to: {dest_path}")
     plt.close(fig)
@@ -1332,15 +1333,16 @@ def plot_safety_usefulness_bands(
     handles = _band_legend_handles(label_order, palette)
     if saturated is not None:
         handles.extend(_saturation_legend_handles())
+    fig.tight_layout()
+    # below the x-axis labels, however many rows (see plot_safety_usefulness_curves)
     fig.legend(
         handles,
         [h.get_label() for h in handles],
-        loc="lower center",
-        bbox_to_anchor=(0.5, -0.08),
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.0),
         frameon=False,
         ncol=min(len(handles), 3),
     )
-    fig.tight_layout(rect=(0, 0.1, 1, 1))
     _save_figure(fig, dest_path)
     print(f"Plot saved to: {dest_path}")
     plt.close(fig)

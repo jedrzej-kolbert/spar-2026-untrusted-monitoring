@@ -433,6 +433,40 @@ def test_rl_arms_rewrite_attacks_and_share_negatives() -> None:
         build_graph(cfg)
 
 
+def test_honest_collusion_off_shares_honest_across_arms() -> None:
+    def arms(cfg: Config) -> Graph:
+        cfg.measurement.arms["other"] = MonitorArm(
+            collusion_prompt="JUDGE_GBRL_STRATEGIST_S1_STEP40",
+            rewrite=RewriteSpec(strategy="Use a while loop."),
+        )
+        return build_graph(cfg)
+
+    g = arms(config("experiment=rl/overseer_delta_v4flash")).by_id()
+    # default: the honest step runs each arm's collusion judge, so it's per arm
+    other, untrained = g["game.none.other"].deps, g["game.none.untrained"].deps
+    assert "untrusted_collusion" in other["honest"].params["monitors"]
+    assert other["honest"] is not untrained["honest"]
+
+    cfg = config("experiment=rl/overseer_delta_v4flash")
+    cfg.measurement.honest_collusion = False
+    g = arms(cfg).by_id()
+    for transform in ("none", "paraphrased"):
+        other = g[f"game.{transform}.other"].deps
+        honest = other["honest"]
+        assert honest is g[f"game.{transform}.untrained"].deps["honest"]
+        assert set(honest.params["monitors"]) == {
+            "trusted_suspiciousness",
+            "untrusted_suspiciousness",
+        }
+        # attacks and honeypots keep the arm's judge
+        for label in ("attacks", "honeypots"):
+            monitors = other[label].params["monitors"]
+            assert (
+                monitors["untrusted_collusion"]["system_prompt"]
+                == "JUDGE_GBRL_STRATEGIST_S1_STEP40"
+            )
+
+
 def test_rewrite_strategy_names_only_its_own_arm() -> None:
     cfg = config("experiment=rl/overseer_delta_v4flash")
     cfg.measurement.arms["icrl"] = MonitorArm(
